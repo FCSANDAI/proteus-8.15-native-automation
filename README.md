@@ -33,6 +33,43 @@
 
 因此这是一个**源码与方法发布**，不是一键安装包。代码里保留了作者环境构建产物的 SHA-256 门禁；没有对应 DLL 时，导入 `schematicflow` 会明确失败，不会静默降级。
 
+## 架构概览
+
+项目是“**高层编排 → 类型化原理图模型 → 原生传输与执行 → 读回归档**”的纵向结构。`reverse-analysis/` 只记录逆向依据，不被运行时导入。
+
+```text
+调用方：SchematicTool.new() / .open() / .add_component() / .connect() ...
+                          │
+                          ▼
+┌──────────────────────────────────────────────────────────────┐
+│ 公开入口          SchematicTool            schematic.py     │
+├──────────────────────────────────────────────────────────────┤
+│ 编排与生命周期    SchematicProject         schematicflow.py │
+│                   克隆基线、自有 PDS、受控写、保存、重开核对     │
+├───────────────────────────────┬──────────────────────────────┤
+│ 类型化模型         schematicmodel.py                       │
+│ COMPONENT / ACTIVE / DCLOCK / TERMINAL / DOT / WIRE        │
+├───────────────────────────────┬──────────────────────────────┤
+│ 布线 + 检查        schematicwire.py                        │
+│                    router_core.py（只读正交 A* 规划）        │
+├───────────────────────────────┼──────────────────────────────┤
+│ 持久目录          schematicdb.py → SQLite                  │
+│ 稳定 ID、名称、引脚/范围、分支、文件绑定、线账本（缓存/审计）    │
+├──────────────────────────────────────────────────────────────┤
+│ Native 传输       exp3_native_client_v84.py（ctypes/Win32） │
+│                   请求缓冲、进程/线程检查、原始结果与回执        │
+├──────────────────────────────────────────────────────────────┤
+│ Native 控制器     exp3_native_ctl_v84.dll（32 位）           │
+│ Exp3NativeRun → worker → PDS GUI 线程 → 受检对象/虚表槽        │
+└──────────────────────────────────────────────────────────────┘
+```
+
+- **公开入口只暴露已验证的能力。** 调用方不直接决定命令号或虚表槽；`SchematicTool` 按名称/稳定 ID 记账并调用会话层。
+- **读回比缓存权威。** `schematicmodel.py` 按运行时类别和专用 reader 生成视图；SQLite 记住稳定 ID、名称、几何和账本，但最终拓扑与保存结果要由原生读回和新进程重开确认。
+- **布线先规划、后写一次。** `router_core.py` 只计算候选正交路径和障碍，不碰 PDS；`schematicwire.py` 再核对端点、真实外廓、重叠、旧线锚点和写后拓扑。
+- **原生调用有线程边界。** 外部 worker 只负责把请求送进自有 PDS，并把调用排到 PDS GUI 线程；控制器再核对版本、对象类别、槽位、计数和 ABI。
+- **证据随操作留存。** 写操作前记录请求，写后记录原始结果；失败不自动重发。需要证明持久化时，保存后由全新 PDS 重开。
+
 ## 工作流程
 
 这套工作按“先证明接口，再封装调用，最后发布源码”的顺序完成。
@@ -47,19 +84,17 @@
 
 更细的调用流程见 [`toolkit/README.md`](toolkit/README.md)，底层依据见 [`reverse-analysis/NATIVE_INTERFACES.md`](reverse-analysis/NATIVE_INTERFACES.md)。
 
-## 一条调用链
+## 能力边界速览
 
-```text
-SchematicTool (toolkit/schematic.py)
-  -> SchematicProject / SchematicSession (schematicflow.py)
-  -> typed inventory, native wire plan, SQLite catalog
-  -> exp3_native_client_v84.py  [Windows / ctypes / request and readback]
-  -> exp3_native_ctl_v84.dll   [32-bit, single exported entry Exp3NativeRun]
-  -> PDS GUI thread            [subclassed window + registered message]
-  -> Proteus native object / virtual slot / project save
-```
+下面是 8.15 SP1 这一版**已经验证的公开入口**，不是 Proteus 全部自动化能力的清单。完整说明见 [`toolkit/README.md`](toolkit/README.md#能力与状态)；底层源码里有实验命令，不等于它们都是受支持的公开功能。
 
-底层控制器中保留的是逐个验证过的命令，不是对所有操作开放的通配接口。公开包装层只使用其中有读回、哈希和状态守卫的部分。
+| 状态 | 能做到什么 / 做不到什么 |
+|---|---|
+| **已实现** | 自有空白工程创建与另存；从保存件开分支；创建普通/有源元件和 typed TERMINAL；隐藏 VALUE；两空闲可见脚布线、自动接线、显式 T 分支；端子/WIRE/DOT 拓扑核对；稳定 ID 和工程分支目录；DCLOCK 受限读取与特殊接线 |
+| **有限支持** | 仅 8.15 SP1 **8.15.34318**；旋转/平移仅限未接线 COMPONENT/ACTIVE；DCLOCK 只从已验证命名基线进入且只认 `P0`；布线受当前主视口坐标范围限制；部分器件的持久编号和名称规则固定；需自备 DLL/EXE 与基线 |
+| **未实现 / 不提供** | 删除对象或导线；通用属性/值编辑；任意角度旋转、移动已接线对象；DCLOCK 从零创建；自动摆放元件；总线、跨页/层次图或子电路；网表导入、BOM、ERC；仿真控制与逻辑验证；固件配置；失败自动重试/恢复；跨 Proteus 版本自动适配 |
+
+项目目前只覆盖“原理图编辑/接线/持久化”的一个受控子集，不承担完整 EDA 流程，也不能替代 Proteus 自身或仿真结果。
 
 ## 许可与署名
 
