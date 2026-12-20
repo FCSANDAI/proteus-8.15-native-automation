@@ -1,6 +1,8 @@
 # Proteus 8.15 SP1 原生自动化
 
-**面向 Proteus 原理图的原生接口工具包，以及对应的底层函数分析。**
+**一个给能运行本地 Python 的 AI 编程助手调用的 Proteus 小工具，以及对应的底层接口分析。**
+
+AI 可以自己写 Python 脚本调用 `SchematicTool`，在本机自启的 Proteus 8.15 SP1 里创建元件、接线、保存和读回，不必靠模拟鼠标键盘点界面。当前只做了有限的原理图编辑和接线能力，范围见下文。它不是独立 Agent，不是 MCP 服务，也不内置或调用任何模型 API。
 
 > **版本锁定：** Labcenter Proteus 8.15 SP1，Windows 桌面版。已验证的 `PDS.EXE` 文件版本为 **8.15.34318**，SHA-256 为 `6f0753782f9ee29b38f456e78e24ecc413f3d57d2ceece7456e5ad115a0f5b17`。对象布局、虚表、函数地址和校验值均针对这一个构建；不是通用的 Proteus 8.x API。
 

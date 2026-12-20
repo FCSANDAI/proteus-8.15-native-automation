@@ -1,6 +1,8 @@
 # 工具包：Proteus 8.15 SP1 `SchematicTool`
 
-这里只是调用工具需要的内容。底层逆向笔记在仓库另一目录 `reverse-analysis/`，**运行时不必读，也不需要复制到工具包中**。
+这是给能运行本地 Python 的 AI 编程助手用的调用层：AI 写脚本调用 `SchematicTool`，实际操作在本机自启的 Proteus 8.15 SP1 进程里完成。它不是 MCP 服务，不带模型或自己的 Agent。
+
+只调用工具时，只需要这个目录。底层逆向笔记在仓库另一目录 `reverse-analysis/`，**运行时不必读，也不需要复制到工具包中**。
 
 ## 文件
 
