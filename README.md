@@ -53,7 +53,7 @@ AI 可以自己写 Python 脚本调用 `SchematicTool`，在本机自启的 Prot
 │ COMPONENT / ACTIVE / DCLOCK / TERMINAL / DOT / WIRE        │
 ├───────────────────────────────┬──────────────────────────────┤
 │ 布线 + 检查        schematicwire.py                        │
-│                    router_core.py（只读正交 A* 规划）        │
+│                    router_core.py（只读正交 Dijkstra 规划）  │
 ├───────────────────────────────┼──────────────────────────────┤
 │ 持久目录          schematicdb.py → SQLite                  │
 │ 稳定 ID、名称、引脚/范围、分支、文件绑定、线账本（缓存/审计）    │

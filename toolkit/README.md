@@ -13,7 +13,7 @@
 | `schematicmodel.py` | 将原生读回投影为有类别的对象、引脚、范围和接线拓扑 |
 | `schematicdb.py` | SQLite 目录：稳定 ID、名称、几何、文件绑定与线账本；原生读回仍是最终依据 |
 | `schematicwire.py` | 按类别分派的布线、端点方向、从已有网分接、写后核对 |
-| `router_core.py` | 只读的正交 A* 布线规划；避开符号外廓，禁止线重叠 |
+| `router_core.py` | 只读的正交 Dijkstra 布线规划；避开符号外廓，禁止线重叠 |
 | `native_v84/exp3_native_client_v84.py` | Windows/ctypes 驱动：版本检查、请求发送、原始回执 |
 | `native_v84/exp3_native_ctl_v84.c` | 32 位原生控制器源码；在 PDS 内执行，并把调用排到 GUI 线程 |
 | `native_v84/exp3_addr32.c` | 32 位地址辅助程序源码：给出目标进程兼容的 Win32 函数地址 |
@@ -27,7 +27,7 @@ SchematicTool（公开 API）
    ├─ SchematicSession：发送原生请求、保存回执、桥接布线层
    │    ├─ schematicmodel：按运行时类别读取/分派对象与引脚
    │    ├─ schematicwire：端点/外廓/拓扑检查、受控写
-   │    │    └─ router_core：只读正交 A* 路径规划
+   │    │    └─ router_core：只读正交 Dijkstra 路径规划
    │    └─ 每步原始回执 + 线/端子账本
    ├─ SchematicCatalog（schematicdb）：SQLite 稳定 ID、几何、分支
    └─ exp3_native_client_v84.py：Win32/ctypes 传输、检查、等待
