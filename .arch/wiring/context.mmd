@@ -1,0 +1,35 @@
+flowchart TB
+  classDef domain fill:#e8f1ff,stroke:#4a78b5,color:#10243a
+
+  Tool["公开编辑入口"] --> Circuit["布线会话扩展<br/>直连、分接、账本核对"]:::domain
+
+  subgraph WiringDomain["布线域"]
+    EndpointGate["端点门禁<br/>类别适配、空闲可见、隐藏电源脚"]
+    Board["布线板<br/>真实外廓、视口、引脚与旧线"]
+    Planner["正交路径规划<br/>只读 Dijkstra 与分支候选"]
+    Draw["受控绘制<br/>一次原生绘制与拓扑断言"]
+    Verifier["拓扑核对<br/>计数、归属、挂接"]
+    Ledger[("接线账本<br/>WIRE / DOT / 端子")]
+  end
+
+  Circuit --> EndpointGate
+  Circuit --> Verifier
+  Circuit --> Ledger
+  EndpointGate --> Board
+  Board --> Planner
+  Planner --> Draw
+  Draw -->|经原生会话一次绘制| NativeSession["原生会话"]
+  Draw --> Verifier
+  Verifier --> Ledger
+  Ledger -->|旧线路径| Board
+  Circuit -->|分类清单| Readback["分类读回域"]
+  Verifier --> Readback
+  Circuit -->|继承命令与回执| NativeSession
+
+  click Circuit href "./flow.mmd" "查看接线流程"
+  click Board href "./flow.mmd" "查看接线流程"
+  click Verifier href "./flow.mmd" "查看接线流程"
+  click Planner href "./impl/flow-route.mmd" "查看路径策略"
+  click Draw href "../session/impl/seq-controlled-write.mmd" "查看受控写协议"
+  click Readback href "../readback/context.mmd" "分类读回域"
+  click NativeSession href "../session/context.mmd" "工程会话域"

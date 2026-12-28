@@ -1,0 +1,31 @@
+sequenceDiagram
+    autonumber
+    participant H as 宿主原生客户端
+    participant W as 控制器工作者线程
+    participant G as PDS GUI 线程
+    participant N as PDS 原生对象
+
+    H->>W: 在自有 PDS 内装载控制器并调用 Exp3NativeRun
+    W->>W: 抢占单飞位，校验 ABI 与请求可写
+    alt 已有请求在途
+        W-->>H: BUSY，不投递 GUI
+    else 获得执行权
+        W->>G: 定位可见主窗口，挂接窗口过程并投递控制消息
+        W->>W: 等待完成事件，最长等待至请求超时
+        G->>G: 还原窗口过程，核对记录中的 GUI 线程
+        G->>N: 按受检命令执行原生调用
+        N-->>G: 原生结果
+        G->>G: 写回请求结构
+        G-->>W: 置完成事件
+        alt 超时前收到完成事件
+            W-->>H: 返回最终状态
+        else 等待超时且回调尚未开始
+            W->>G: 还原窗口过程
+            W-->>H: TIMEOUT，原生方法未执行
+        else 等待超时但回调已经开始
+            W->>W: 继续等待完成，保持请求内存有效
+            W-->>H: 返回最终状态
+        end
+    end
+    H->>H: 读回并解码请求结构
+    Note over H,W: 编辑写的请求与结果回执见 ../../session/impl/seq-controlled-write.mmd

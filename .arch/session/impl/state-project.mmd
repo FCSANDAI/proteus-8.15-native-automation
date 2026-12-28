@@ -1,0 +1,17 @@
+stateDiagram-v2
+  direction LR
+  state "准备副本与自有进程" as Preparing
+  state "会话就绪" as Ready
+  state "已关闭" as Closed
+
+  [*] --> Preparing: 新建或打开工程
+  Preparing --> Ready: 来源与副本校验通过且自有 PDS 就绪
+  Preparing --> [*]: 来源或启动检查失败，清理自有进程与日志
+  Ready --> Ready: 受控写、读回或另存
+  Ready --> Ready: 操作失败后保留现场
+  Ready --> Closed: 结束自有 PDS，关闭日志
+  Closed --> [*]
+
+  note right of Ready
+    写入协议见 seq-controlled-write.mmd
+  end note

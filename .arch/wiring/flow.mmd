@@ -1,0 +1,35 @@
+flowchart TB
+  classDef fail fill:#fff1f0,stroke:#c9564c,color:#5a1d16
+
+  Start(["接线或核对"]) --> Intent{"操作形态"}
+  Intent -->|两自由脚直连| Resolve["按类别解析端点"]
+  Intent -->|并入已有网络| Resolve
+  Intent -->|核对账本| Check["分类读回 WIRE、DOT、端子与时钟槽"]
+  Resolve --> Gate["可见性、空闲与类别门禁"]
+  Gate --> Board["建立当前布线板"]
+  Board -->|两自由脚直连| Clock{"直连端点含时钟 P0？"}
+  Board -->|并入已有网络，自动锚点| Anchor["枚举同网旧线内部网格锚点<br/>按路程与朝向排序"]
+  Board -->|并入已有网络，显式计划| ExplicitBranch["校验所选旧线内部锚点<br/>垂直离线与显式路线"]
+  Clock -->|是| Composite["时钟复合接法<br/>时钟侧零长短线 + 结点 + 主线"]
+  Clock -->|否| DirectPlan["直连路径规划<br/>自动选路或显式折线"]
+  Composite --> DirectPlan
+  Anchor --> BranchPlan["逐锚点路径搜索<br/>所选旧线只允许在锚点分接"]
+  DirectPlan -->|无可行路径| Fail["停止并保留回执"]:::fail
+  BranchPlan -->|无可行路径| Fail
+  ExplicitBranch -->|预检不通过| Fail
+  DirectPlan --> Expect["预期增量门禁<br/>普通直连 +1 导线<br/>时钟直连与 T 分支 +2 导线、+1 结点"]
+  BranchPlan --> Expect
+  ExplicitBranch -->|通过| Expect
+  Expect --> Draw["一次受控绘制"]
+  Draw -->|写后核对失败| Fail
+  Draw --> Accept{"分类读回与账本一致？"}
+  Check --> Accept
+  Accept -->|否| Fail
+  Accept -->|是| Record["更新或确认账本"]
+  Record --> Done(["返回接线或核对结果"])
+
+  click Resolve href "../readback/context.mmd" "端点类别适配"
+  click DirectPlan href "./impl/flow-route.mmd" "查看路径策略"
+  click BranchPlan href "./impl/flow-route.mmd" "查看路径策略"
+  click Draw href "../session/impl/seq-controlled-write.mmd" "查看受控写协议"
+  click Check href "../readback/flow.mmd" "查看分类读回流程"

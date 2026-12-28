@@ -1,0 +1,22 @@
+flowchart TB
+  classDef pass fill:#eaf6ee,stroke:#4a9164,color:#163d24
+  classDef fail fill:#fff1f0,stroke:#c9564c,color:#5a1d16
+
+  Save(["旧会话另存到新文件"]) --> Open["新进程打开独立工作副本"]
+  Open --> Lookup{"目录已有同路径同哈希的绑定？"}
+  Lookup -->|是| Branch["建立独立分支<br/>继承稳定 ID 与接线账本"]
+  Lookup -->|否| Fresh["登记为新工程分支"]
+  Branch --> Restore["新会话恢复接线账本"]
+  Fresh --> Read["分类读回对象、端点与原始拓扑"]
+  Restore --> Read
+  Read --> Reconcile["用原生观察刷新目录<br/>同名保留 ID，变化时递增版本"]
+  Reconcile --> Verify["核对账本计数、几何、挂接与类别"]
+  Verify --> Result{"全部一致且时钟专用槽位来自新鲜读回？"}
+  Result -->|是| Pass(["持久化成立"]):::pass
+  Result -->|否| Fail(["报告差异并保留回执"]):::fail
+
+  click Open href "./session/flow.mmd" "查看工程会话流程"
+  click Branch href "./catalog/flow.mmd" "查看目录分支与恢复"
+  click Restore href "./catalog/context.mmd" "稳定目录域"
+  click Read href "./readback/flow.mmd" "查看分类读回流程"
+  click Verify href "./wiring/flow.mmd" "查看接线核对"

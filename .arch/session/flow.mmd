@@ -1,0 +1,29 @@
+flowchart TB
+  classDef done fill:#eaf6ee,stroke:#4a9164,color:#163d24
+  classDef fail fill:#fff1f0,stroke:#c9564c,color:#5a1d16
+
+  Start(["请求工程会话"]) --> Source{"工程来源"}
+  Source -->|基线来源| Baseline["核对固定基线哈希"]
+  Source -->|已保存工程| Existing["核对来源文件存在"]
+  Baseline --> DirGate["要求全新运行目录"]
+  Existing --> DirGate
+  DirGate --> Copy["复制工作副本并校验副本哈希"]
+  Copy --> Launch["启动自有 PDS<br/>绑定 PID、日志、回执目录"]
+  Launch --> Ready{"自有 PDS 就绪且未提前退出？"}
+  Ready -->|否| Cleanup["报告失败并清理自有进程与日志"]:::fail
+  Ready -->|是| Active(["会话就绪"]):::done
+  Active --> Op{"操作类别"}
+  Op -->|创建、几何、接线| Edit["受控写<br/>每个命令一次请求"]
+  Op -->|另存新文件| Save["单次原生另存<br/>核对新路径、输出文件、哈希与前后计数"]
+  Op -->|刷新或核对| Inspect["分类读回与账本核对"]
+  Op -->|关闭| Close["只结束自有 PDS<br/>关闭日志"]
+  Edit --> Active
+  Save --> Active
+  Inspect --> Active
+  Close --> Closed(["会话结束"])
+  Cleanup --> Closed
+
+  click Active href "./impl/state-project.mmd" "查看工程生命周期约束"
+  click Ready href "./impl/state-project.mmd" "查看工程生命周期约束"
+  click Edit href "./impl/seq-controlled-write.mmd" "查看受控写协议"
+  click Inspect href "../readback/flow.mmd" "查看分类读回流程"

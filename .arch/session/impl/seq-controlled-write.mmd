@@ -1,0 +1,39 @@
+sequenceDiagram
+    autonumber
+    participant T as 公开入口
+    participant S as 会话（含布线扩展）
+    participant R as 回执存储
+    participant B as 原生桥
+    participant P as 自有 PDS GUI 线程
+    participant C as 稳定目录
+
+    T->>S: 提交一次已通过前置校验的编辑写
+    S->>R: 先写请求回执（序号、命令、参数）
+    S->>B: 发送一次原生命令
+    B->>P: 在目标 GUI 线程执行一次写
+    alt 传输异常、超时或响应未送达
+        B-->>S: 抛出传输错误
+        S->>R: 留存错误回执
+        S-->>T: 报告传输失败，保留错误回执
+    else 原始响应送达
+        P-->>B: 原始结果
+        B-->>S: 原始响应
+        S->>R: 立即留存完整原生结果
+        S->>S: 核对状态、命令号与进程仍存活
+        alt 状态非成功或进程已退出
+            S-->>T: 报告原生失败，保留结果回执
+        else 原生返回成功
+            S->>B: 发起按类别的只读读回
+            B->>P: 查询对象、引脚与拓扑
+            P-->>S: 原始读回
+            S->>S: 规范化并核对预期与账本
+            alt 读回与预期或账本不符
+                S-->>T: 报告核对失败，保留结果回执
+            else 读回一致
+                S-->>T: 返回结果与回执
+                T->>C: 刷新登记与账本
+            end
+        end
+    end
+    Note over S,R: 写入协议不自动重发，失败后由调用方查看回执对账
+    Note over T,P: 工程生命周期约束见 state-project.mmd

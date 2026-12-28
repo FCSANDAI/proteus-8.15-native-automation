@@ -1,0 +1,30 @@
+flowchart TB
+  classDef fail fill:#fff1f0,stroke:#c9564c,color:#5a1d16
+  classDef done fill:#eaf6ee,stroke:#4a9164,color:#163d24
+
+  Start(["宿主发起一条原生命令"]) --> TargetGate{"目标准入门禁<br/>PDS 路径与镜像哈希、32 位、存活"}
+  TargetGate -->|否| Reject(["拒绝，不装载控制器"]):::fail
+  TargetGate -->|是| Load["装载控制器并投递请求结构"]
+  Load --> BusyGate{"ABI、请求有效性与单飞通过？"}
+  BusyGate -->|否| Raw["原始状态与结果写回请求结构"]
+  BusyGate -->|是| GuiGate{"找到主窗口并投递 GUI 线程？"}
+  GuiGate -->|否| Raw
+  GuiGate -->|是| ThreadGate{"执行线程是记录的 GUI 线程？"}
+  ThreadGate -->|否| Raw
+  ThreadGate -->|是| Pre["命令前置守卫<br/>对象类别、虚表、槽位、计数、路径"]
+  Pre -->|不通过| Raw
+  Pre -->|通过| Kind{"受检命令类别"}
+  Kind -->|创建、几何、接线| Write["一次原生对象方法"]
+  Kind -->|清单与读回| Read["只读原生 getter"]
+  Kind -->|另存| Save["一次原生另存"]
+  Write --> Raw
+  Read --> Raw
+  Save --> Raw
+  Raw --> Decode["宿主读回并解码响应"]
+  Decode --> Check{"上层核对状态、命令号与进程仍存活？"}
+  Check -->|否| Failed["报错并保留原始回执"]:::fail
+  Check -->|是| Ok(["交付原始响应"]):::done
+
+  click Load href "./impl/seq-invoke.mmd" "查看线程投递协议"
+  click Write href "../session/impl/seq-controlled-write.mmd" "上层受控写与读回"
+  click Read href "../readback/flow.mmd" "查看分类读回流程"

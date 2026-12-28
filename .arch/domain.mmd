@@ -1,0 +1,71 @@
+classDiagram
+direction LR
+class ProjectBranch["工程分支"] {
+  +稳定项目标识
+  +分支出处
+}
+class SessionRun["工程会话"] {
+  +自有进程标识
+  +工作副本
+}
+class SavedFile["工程文件绑定"] {
+  +路径
+  +内容哈希
+  +角色
+}
+class SchematicObject["原理图对象"] {
+  +类别
+  +位号或名称
+  +几何
+}
+class Pin["引脚"] {
+  +标签
+  +坐标
+  +挂接状态
+}
+class Component["普通元件"]
+class Active["有源元件"]
+class DClock["时钟发生器"]
+class Terminal["端子"]
+class Dot["连接结点"]
+class Wire["导线"]
+class Route["候选走线"] {
+  +正交折线
+  +代价记录
+}
+class Ledger["接线账本"] {
+  +导线记录
+  +结点记录
+  +端子记录
+}
+class Receipt["调用回执"] {
+  +请求
+  +原始结果
+}
+class Net["命名网络"]
+
+ProjectBranch "1" --> "0..*" SessionRun : 本次运行
+ProjectBranch "1" --> "0..*" SavedFile : 文件绑定
+SessionRun "1" *-- "1" Ledger : 审计记录
+SessionRun "1" *-- "0..*" Receipt : 留存证据
+SessionRun "1" o-- "0..*" SchematicObject : 读回投影
+SchematicObject "1" o-- "0..*" Pin : 暴露
+SchematicObject <|-- Component
+SchematicObject <|-- Active
+SchematicObject <|-- DClock
+SchematicObject <|-- Terminal
+SchematicObject <|-- Dot
+Wire "*" --> "1..2" SchematicObject : 两端归属
+Pin "0..*" --> "0..1" Wire : 原生挂接指针
+Route ..> Wire : 规划为
+Net "1" --> "0..*" Wire : 记账归属
+Ledger o-- "0..*" Wire
+Ledger o-- "0..*" Dot
+Ledger o-- "0..*" Terminal
+
+click SessionRun href "./session/context.mmd" "工程会话域"
+click SavedFile href "./catalog/context.mmd" "稳定目录域"
+click Ledger href "./catalog/context.mmd" "稳定目录域"
+click SchematicObject href "./readback/context.mmd" "分类读回域"
+click Wire href "./wiring/context.mmd" "布线域"
+click Receipt href "./native/context.mmd" "原生桥域"

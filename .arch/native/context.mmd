@@ -1,0 +1,31 @@
+flowchart TB
+  classDef host fill:#e8f1ff,stroke:#4a78b5,color:#10243a
+  classDef target fill:#fff6df,stroke:#b88a28,color:#443300
+
+  subgraph HostSide["宿主侧（64 位 Python）"]
+    Client["原生客户端<br/>目标准入、远程装载<br/>请求封送与结果解码"]:::host
+  end
+
+  subgraph OwnedPDS["自有 PDS 进程（32 位）"]
+    Controller["原生控制器<br/>单飞调度与命令守卫"]:::target
+    Worker["调用线程<br/>等待 GUI 回调完成"]:::target
+    Gui["PDS GUI 线程<br/>窗口过程内执行请求"]:::target
+    Native["原生对象与虚表槽<br/>对象、引脚、绘制、另存"]:::target
+  end
+
+  Helper["32 位地址助手<br/>目标兼容的 Win32 函数地址"]:::host --> Client
+  Session["工程会话域"] -->|一次命令与参数| Client
+  Client -->|请求结构| Controller
+  Controller --> Worker
+  Worker -->|控制消息| Gui
+  Gui -->|按命令执行受检原生调用| Native
+  Native -->|原始结果| Gui
+  Gui -->|完成事件| Worker
+  Worker -->|原始响应结构| Client
+  Client -->|解码后的原始字段| Session
+
+  click Client href "./flow.mmd" "查看原生调用流程"
+  click Controller href "./flow.mmd" "查看原生调用流程"
+  click Worker href "./impl/seq-invoke.mmd" "查看线程投递协议"
+  click Gui href "./impl/seq-invoke.mmd" "查看线程投递协议"
+  click Session href "../session/context.mmd" "工程会话域"

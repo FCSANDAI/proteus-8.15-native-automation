@@ -1,0 +1,23 @@
+flowchart TB
+  classDef fail fill:#fff1f0,stroke:#c9564c,color:#5a1d16
+
+  Start(["一次分类读回"]) --> Primary["读取元件快照与 WIRE 原始列表"]
+  Primary --> Terminals["读取端子专用清单"]
+  Terminals --> GeneratorCount{"扣除端子与结点后的生成器数量"}
+  GeneratorCount -->|0| Dots["由 WIRE 归属推导 DOT"]
+  GeneratorCount -->|1| Pending{"待决对象为空？"}
+  GeneratorCount -->|其他| Refuse["拒绝：不支持的类别或计数"]:::fail
+  Pending -->|是| ClockRead["专用读取时钟<br/>校验命名夹具、唯一 P0、刺激文本与槽"]
+  Pending -->|否| CacheKnown{"同进程已有稳定时钟几何？"}
+  CacheKnown -->|是| ClockCache["复用几何缓存<br/>槽位标记为过期"]
+  CacheKnown -->|否| Refuse
+  ClockRead --> Dots
+  ClockCache --> Dots
+  Dots --> Closure{"DOT 数与对象总数闭合？"}
+  Closure -->|否| Refuse
+  Closure -->|是| Normalize["规范化清单<br/>对象、引脚、导线、计数、回执"]
+  Normalize --> Done(["交给端点解析、对账与核对"])
+  Refuse --> Failed(["拒绝未知类别或不一致读数"]):::fail
+
+  click Normalize href "../catalog/flow.mmd" "查看读回对账"
+  click Done href "../wiring/flow.mmd" "查看端点使用"

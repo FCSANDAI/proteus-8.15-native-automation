@@ -1,0 +1,34 @@
+flowchart TB
+  classDef fail fill:#fff1f0,stroke:#c9564c,color:#5a1d16
+  classDef done fill:#eaf6ee,stroke:#4a9164,color:#163d24
+
+  Start(["一次接线规划"]) --> Form{"接线形态"}
+  Form -->|两自由脚直连| Mode{"路径来源"}
+  Form -->|已有网 T 分支，自动锚点| Anchor["枚举同网旧线内部网格锚点<br/>按路程与朝向排序，上限 80"]
+  Form -->|已有网 T 分支，显式计划| ExplicitT["校验所选旧线内部锚点<br/>垂直离线与显式路线"]
+  Mode -->|显式折线| Explicit["按硬几何规则检查整条折线"]
+  Explicit --> ContactExplicit["检查旧线接触<br/>拐点、端点、共线重叠"]
+  ContactExplicit --> ExplicitOK{"全部通过？"}
+  ExplicitOK -->|是| Endpoints{"首尾等于命名引脚坐标？"}
+  ExplicitOK -->|否| Reject(["拒绝：无可行路径或预检未通过"]):::fail
+  Mode -->|自动选路| Coarse["粗格全局搜索<br/>网格逐级减半，至多三轮"]
+  Coarse --> Found{"找到可行路径？"}
+  Found -->|否| Reject
+  Found -->|是| Refine["沿可行路径走廊细化<br/>局部失败时保留上一可行路径"]
+  Refine --> Contacts["检查旧线接触<br/>拐点、端点、共线重叠"]
+  Contacts -->|无接触问题| Endpoints
+  Contacts -->|有接触问题| Strict["关闭旧线接触许可后重新规划"]
+  Strict --> StrictOK{"严格路径可行且无接触问题？"}
+  StrictOK -->|否| Reject
+  StrictOK -->|是| Endpoints
+  Endpoints -->|是| Output(["交给受控绘制"]):::done
+  Endpoints -->|否| Reject
+  Anchor --> BranchTry["逐候选建立虚拟分支端点<br/>运行同一直交路径搜索"]
+  BranchTry --> BranchOK{"锚点合法、路径可行且接触合法？"}
+  BranchOK -->|是| Output
+  BranchOK -->|否| Reject
+  ExplicitT --> ExplicitTOK{"旧线、锚点、方向与接触检查通过？"}
+  ExplicitTOK -->|是| Output
+  ExplicitTOK -->|否| Reject
+
+  click Output href "../../session/impl/seq-controlled-write.mmd" "查看受控写协议"

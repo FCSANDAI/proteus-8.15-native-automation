@@ -1,0 +1,21 @@
+flowchart TB
+  classDef domain fill:#e8f1ff,stroke:#4a78b5,color:#10243a
+
+  Session["原生会话"] -->|原始读回| Classify["分类分派<br/>对象类别与清单归属"]
+  Classify -->|COMPONENT / ACTIVE| CompReader["元件读取器<br/>器件、引脚、几何、链接与 WIRE 列表"]
+  Classify -->|TERMINAL| TermReader["端子清单读取<br/>类型、几何、完整计数"]
+  Classify -->|GENERATOR| DClockReader["时钟专用读取<br/>已验证命名夹具与唯一 P0"]
+  CompReader -->|WIRE 列表| Inventory["规范清单<br/>对象、引脚、导线、计数、回执"]:::domain
+  TermReader -->|非元件计数| Dot["结点推导<br/>由 WIRE 归属扣除已知对象"]
+  Dot --> Inventory
+  DClockReader --> Inventory
+  TermReader --> Inventory
+  Inventory --> Adapter["端点解析<br/>按类别适配引脚"]
+  Inventory -->|供对账| Catalog["稳定目录域"]
+  Inventory -->|供布线| Wiring["布线域"]
+  Inventory -->|供核对| LedgerCheck["账本与拓扑核对"]
+
+  click Inventory href "./flow.mmd" "查看分类读回流程"
+  click Catalog href "../catalog/context.mmd" "稳定目录域"
+  click Wiring href "../wiring/context.mmd" "布线域"
+  click Session href "../session/context.mmd" "工程会话域"

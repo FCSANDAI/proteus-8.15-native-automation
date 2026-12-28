@@ -1,0 +1,30 @@
+flowchart TB
+  classDef fail fill:#fff1f0,stroke:#c9564c,color:#5a1d16
+
+  Start(["目录处理一次工程"]) --> Entry{"入口"}
+  Entry -->|新建工作副本| NewBranch["分配新工程分支"]
+  Entry -->|打开已保存工程| Lookup{"同路径同哈希已有文件绑定？"}
+  Lookup -->|是| Branch["建立独立子分支<br/>复制稳定 ID、几何与账本"]
+  Lookup -->|否| NewBranch
+  Entry -->|保存件另存成功| BindSaved["绑定另存文件到同一分支"]
+  NewBranch --> Prepare["绑定工作副本<br/>准备或恢复接线账本"]
+  Branch --> Prepare
+  Prepare --> Refresh["按位号合并当前原生读回"]
+  Readback["分类读回域"] -->|规范观察清单| Refresh
+  Refresh --> Validate["名称、类别、引脚、计数校验"]
+  Validate -->|不通过| Rollback(["拒绝登记，不保留部分观察值"]):::fail
+  Validate --> Match["逐个对象按位号匹配旧记录"]
+  Match --> Old{"位号已存在？"}
+  Old -->|否| Assign["分配稳定 ID"]
+  Old -->|是| Keep["保留稳定 ID<br/>指纹变化则递增版本"]
+  Assign --> Sweep["处理完成后，本轮未出现的旧对象<br/>标记为不再存在"]
+  Keep --> Sweep
+  Sweep --> Commit["单事务提交观察值"]
+  Commit --> SaveLedger["保存接线账本副本"]
+  BindSaved --> SaveLedger
+  SaveLedger --> Done(["目录可供查询"])
+
+  click Prepare href "../session/flow.mmd" "查看工程会话流程"
+  click Readback href "../readback/context.mmd" "分类读回域"
+  click Refresh href "../readback/flow.mmd" "查看分类读回流程"
+  click Commit href "./impl/schema-catalog.mmd" "查看目录表结构"

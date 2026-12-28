@@ -1,0 +1,23 @@
+flowchart TB
+  classDef domain fill:#e8f1ff,stroke:#4a78b5,color:#10243a
+
+  Tool["公开编辑入口"] -->|解析、绑定、对账、查询| Catalog["SchematicCatalog<br/>目录边界"]:::domain
+  Catalog --> Branch["工程分支<br/>稳定项目标识与父分支"]
+  Catalog --> FileBind["文件绑定<br/>路径、SHA-256、角色"]
+  Catalog --> Names["名称门禁<br/>唯一、可打印 ASCII、保留形式"]
+  Catalog --> Resolve["端点解析<br/>稳定 ID 或位号加引脚"]
+  Catalog --> Sync["读回对账<br/>原子替换引脚、范围与观察"]
+  Catalog --> Ledger["接线账本<br/>WIRE / DOT / 端子 JSON 载荷"]
+
+  Branch --> DB[("SQLite 目录文件")]
+  FileBind --> DB
+  Sync --> DB
+  Ledger --> DB
+  Readback["分类读回域"] -->|规范观察清单| Sync
+
+  click Catalog href "./flow.mmd" "查看目录流程"
+  click Branch href "./flow.mmd" "查看分支与继承"
+  click Sync href "./flow.mmd" "查看读回对账"
+  click Ledger href "./impl/schema-catalog.mmd" "查看目录表结构"
+  click Readback href "../readback/context.mmd" "分类读回域"
+  click Tool href "../editing/context.mmd" "公开编辑入口域"

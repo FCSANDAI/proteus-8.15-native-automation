@@ -1,0 +1,56 @@
+flowchart TB
+  classDef entry fill:#e8f1ff,stroke:#4a78b5,color:#10243a
+  classDef store fill:#f4f6f8,stroke:#7c8a99,color:#1c2a36
+  classDef target fill:#fff6df,stroke:#b88a28,color:#443300
+  classDef design fill:#f3eefc,stroke:#8a72b5,color:#2e2144
+
+  Caller["AI 编程助手<br/>本地 Python 调用方"]
+
+  subgraph Toolkit["Proteus 原理图工具（toolkit）"]
+    direction TB
+    Entry["公开编辑入口<br/>SchematicTool"]:::entry
+    Session["工程会话<br/>自有 PDS、受控写、另存核验"]:::entry
+    Readback["分类读回<br/>对象、引脚、端点、拓扑"]:::entry
+    Wiring["布线域<br/>端点门禁、路径、写后拓扑"]:::entry
+    Router["正交路径规划<br/>只读 Dijkstra"]:::entry
+    Catalog["稳定目录<br/>SQLite 工程记忆"]:::entry
+    Bridge["原生桥<br/>ctypes 客户端与 32 位控制器"]:::entry
+  end
+
+  subgraph Runtime["运行前提与产物"]
+    Baselines["授权基线工程<br/>固定哈希"]:::store
+    PDS["自有 PDS.EXE<br/>8.15 SP1 · 8.15.34318"]:::target
+    Files["工作副本与另存工程"]:::store
+    Evidence["调用回执与接线账本"]:::store
+    DB[("SQLite 目录文件")]:::store
+  end
+
+  Reverse["逆向分析文档<br/>reverse-analysis（非运行依赖）"]:::design
+
+  Caller --> Entry
+  Entry --> Session
+  Entry --> Catalog
+  Entry --> Readback
+  Session -->|索取分类清单| Readback
+  Session -->|构造布线会话扩展| Wiring
+  Session -->|单次请求与结果| Bridge
+  Session -->|校验后复制| Baselines
+  Session -->|自有进程读写| Files
+  Session -->|逐次留存| Evidence
+  Readback -->|经会话读取原始回执| Bridge
+  Wiring -->|分类对象与端点| Readback
+  Wiring -->|只读选路| Router
+  Catalog --> DB
+  Catalog -->|记录路径与哈希绑定| Files
+  Catalog -->|保存账本副本| Evidence
+  Bridge -->|线程内调用原生对象| PDS
+  PDS -->|原生另存| Files
+  Reverse -.->|接口定位与验证依据| Bridge
+
+  click Entry href "./editing/context.mmd" "公开编辑入口域"
+  click Session href "./session/context.mmd" "工程会话域"
+  click Readback href "./readback/context.mmd" "分类读回域"
+  click Wiring href "./wiring/context.mmd" "布线域"
+  click Router href "./wiring/flow.mmd" "接线路径策略"
+  click Catalog href "./catalog/context.mmd" "稳定目录域"
+  click Bridge href "./native/context.mmd" "原生桥域"

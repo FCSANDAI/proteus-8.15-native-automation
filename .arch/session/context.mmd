@@ -1,0 +1,28 @@
+flowchart TB
+  classDef domain fill:#e8f1ff,stroke:#4a78b5,color:#10243a
+
+  subgraph SessionDomain["工程会话域"]
+    Sources["工程来源<br/>空白基线 / 命名时钟基线 / 已保存件"]
+    CopyGate["受检副本<br/>基线哈希、全新目录、副本一致"]
+    Owned["自有工程<br/>PDS 进程所有权、日志与关闭"]
+    Command["原生会话<br/>受检命令、原始结果、回执"]
+    SaveGate["另存核验<br/>新文件、报告哈希、前后计数"]
+  end
+
+  Sources --> CopyGate
+  CopyGate --> Owned
+  Owned --> Command
+  Command --> SaveGate
+  Command --> Receipts[("回执目录<br/>请求与结果 JSON")]
+  Command -->|按类别读取| Readback["分类读回域"]
+  Command -->|发送一次命令| Bridge["原生桥域"]
+  Owned -->|构造同进程会话| Wired["布线会话扩展<br/>布线域"]:::domain
+  Wired -->|继承并复用| Command
+  Wired --> Ledger[("接线账本 JSON")]
+
+  click Owned href "./flow.mmd" "查看工程会话流程"
+  click Command href "./flow.mmd" "查看工程会话流程"
+  click SaveGate href "./flow.mmd" "查看工程会话流程"
+  click Wired href "../wiring/context.mmd" "布线域"
+  click Readback href "../readback/context.mmd" "分类读回域"
+  click Bridge href "../native/context.mmd" "原生桥域"

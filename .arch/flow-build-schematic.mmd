@@ -1,0 +1,35 @@
+flowchart TB
+  classDef stop fill:#fff1f0,stroke:#c9564c,color:#5a1d16
+  classDef done fill:#eaf6ee,stroke:#4a9164,color:#163d24
+
+  Start(["发起建图"]) --> Source{"工程从哪来"}
+  Source -->|空白基线| New["创建自有进程与空白工作副本"]
+  Source -->|已保存工程| Open["新进程打开独立工作副本"]
+  New --> Initial["分类读回初始对象并登记"]
+  Open --> Initial
+  Initial --> Intent{"本次编辑意图"}
+  Intent -->|添加元件或端子| NameGate["名称、类别与原生编号门禁"]
+  Intent -->|调整标签或几何| FreeGate["类别与对象状态门禁"]
+  Intent -->|接线或分接| WireGate["端点、可见性与走线门禁"]
+  NameGate --> Write["受控原生写<br/>每个命令只发一次"]
+  FreeGate --> Write
+  WireGate --> Write
+  Write --> Refresh["分类读回并刷新目录"]
+  Refresh --> Check{"读回与账本一致？"}
+  Check -->|否| Stop(["停止本次操作<br/>保留回执与现场，不自动重发"]):::stop
+  Check -->|是| More{"继续编辑？"}
+  More -->|是| Intent
+  More -->|否| Verify["核对接线账本与原生拓扑"]
+  Verify --> Final{"核对通过？"}
+  Final -->|否| Stop
+  Final -->|是| Save["另存到尚不存在的新文件"]
+  Save --> Saved(["保存件进入独立重开验证"]):::done
+
+  click Intent href "./editing/context.mmd" "公开编辑能力"
+  click WireGate href "./wiring/flow.mmd" "查看接线流程"
+  click Write href "./session/impl/seq-controlled-write.mmd" "查看受控写协议"
+  click Refresh href "./readback/flow.mmd" "查看分类读回"
+  click Open href "./catalog/flow.mmd" "查看分支继承与读回对账"
+  click Save href "./session/flow.mmd" "查看工程会话流程"
+  click Verify href "./wiring/flow.mmd" "查看接线核对"
+  click Saved href "./flow-reopen-verify.mmd" "查看独立重开验证"

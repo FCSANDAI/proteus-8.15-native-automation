@@ -1,0 +1,60 @@
+erDiagram
+    PROJECTS {
+        TEXT project_id PK "稳定工程分支标识"
+        TEXT parent_project_id FK "分支来源"
+        INTEGER next_component_seq "下一个稳定组件序号"
+        TEXT last_file_sha256 "最近绑定文件哈希"
+        TEXT last_sync_at "最近对账时间"
+    }
+    FILES {
+        INTEGER file_id PK
+        TEXT project_id FK
+        TEXT path "绝对路径"
+        TEXT path_key "路径查找键"
+        TEXT sha256
+        TEXT role "work 或 saved"
+        INTEGER size_bytes
+        TEXT bound_at
+    }
+    COMPONENTS {
+        TEXT project_id PK, FK "工程分区"
+        TEXT component_id PK "稳定组件标识"
+        TEXT reference "工程内唯一位号或名称"
+        TEXT kind "对象类别"
+        INTEGER native_object_id
+        INTEGER revision "几何观察版本"
+        INTEGER present "是否仍存在于工程"
+        INTEGER stale "槽位是否为过期缓存"
+        TEXT fingerprint "观察值指纹"
+    }
+    PINS {
+        TEXT project_id PK, FK
+        TEXT component_id PK, FK
+        INTEGER ordinal PK
+        TEXT label "元件内唯一"
+        INTEGER x
+        INTEGER y
+        INTEGER link
+        TEXT source_command
+    }
+    EXTENTS {
+        TEXT project_id PK, FK
+        TEXT component_id PK, FK
+        INTEGER mode PK
+        INTEGER x0
+        INTEGER y0
+        INTEGER x1
+        INTEGER y1
+    }
+    WIRE_LEDGERS {
+        TEXT project_id PK, FK
+        TEXT payload_json "WIRE、DOT、端子账本载荷"
+        TEXT updated_at
+    }
+
+    PROJECTS ||--o{ FILES : "文件绑定"
+    PROJECTS |o--o{ PROJECTS : "独立分支"
+    PROJECTS ||--o{ COMPONENTS : "登记对象"
+    PROJECTS ||--o| WIRE_LEDGERS : "保存账本副本"
+    COMPONENTS ||--o{ PINS : "观察引脚"
+    COMPONENTS ||--o{ EXTENTS : "观察范围"
