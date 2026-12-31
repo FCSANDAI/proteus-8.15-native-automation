@@ -1,10 +1,12 @@
 """Internal native operations used by the public ``SchematicTool``.
 
 The implementation is seeded from the proven ``lab3parts`` layer and pins the
-isolated v84 controller: v83 made terminal inventory accept the already
-verified GENERATOR class and permit an empty terminal list; v84 adds one
-guarded native-map translation command.  Callers use ``schematic.py`` and do
-not import this module directly.
+isolated v86 controller: v85 allows appending an unnamed DCLOCK to a settled
+schematic and reading DCLOCKs by ordinal; v86 adds guarded commands for
+writing a DCLOCK stimulus text and for removing an unwired object or an
+ordinary direct wire.  Callers use ``schematic.py`` and do not import this
+module directly; the old ``dclockflow`` is retained evidence, not a second
+public API.
 Callers get stable names, typed snapshots, explicit failure phases and
 immutable per-call receipts.  Proteus command numbers, ctypes structures and
 raw result fields stay inside this module.
@@ -42,27 +44,27 @@ from typing import Any
 
 API_VERSION = "1.0"
 _BASE = Path(__file__).resolve().parent
-_NATIVE_DIR = _BASE / "native_v84"
-_CTL_PATH = _NATIVE_DIR / "exp3_native_client_v84.py"
-_CTL_DLL = _NATIVE_DIR / "exp3_native_ctl_v84.dll"
-_CTL_CLIENT_SHA256 = "fd24f43a53faa16002984705c7fc631c20dc9eb73ce24ece1e08f455c36d76ae"
-_CTL_DLL_SHA256 = "7e9e82fee698b9682fae0dad37e297393113a0039b24c7982dd8844eee2a6248"
+_NATIVE_DIR = _BASE / "native_v86"
+_CTL_PATH = _NATIVE_DIR / "exp3_native_client_v86.py"
+_CTL_DLL = _NATIVE_DIR / "exp3_native_ctl_v86.dll"
+_CTL_CLIENT_SHA256 = "9e915f1ae5d8e425492b1026be2235630c86e90ed2691f37034794ae79ef4a00"
+_CTL_DLL_SHA256 = "7faa779880bc01a5ce2b2f8724e2d43cb2f18eb960ec6d82b27f87edb90def29"
 if not _CTL_PATH.is_file():
-    raise ImportError(f"formal v84 native client is missing: {_CTL_PATH}")
+    raise ImportError(f"formal v86 native client is missing: {_CTL_PATH}")
 if not _CTL_DLL.is_file():
-    raise ImportError(f"formal v84 native DLL is missing: {_CTL_DLL}")
+    raise ImportError(f"formal v86 native DLL is missing: {_CTL_DLL}")
 if hashlib.sha256(_CTL_PATH.read_bytes()).hexdigest() != _CTL_CLIENT_SHA256:
-    raise ImportError(f"pinned v84 native client changed: {_CTL_PATH}")
+    raise ImportError(f"pinned v86 native client changed: {_CTL_PATH}")
 if hashlib.sha256(_CTL_DLL.read_bytes()).hexdigest() != _CTL_DLL_SHA256:
-    raise ImportError(f"pinned v84 native DLL changed: {_CTL_DLL}")
-_spec = importlib.util.spec_from_file_location("_proteus815_schematic_native_v84", _CTL_PATH)
+    raise ImportError(f"pinned v86 native DLL changed: {_CTL_DLL}")
+_spec = importlib.util.spec_from_file_location("_proteus815_schematic_native_v86", _CTL_PATH)
 if _spec is None or _spec.loader is None:
     raise ImportError(f"cannot load formal native client: {_CTL_PATH}")
 _ctl = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = _ctl
 _spec.loader.exec_module(_ctl)
-if _ctl.ABI != 0x33435878 or Path(_ctl.DLL) != _CTL_DLL:
-    raise ImportError("loaded native client differs from pinned v84 backend")
+if _ctl.ABI != 0x3343587A or Path(_ctl.DLL) != _CTL_DLL:
+    raise ImportError("loaded native client differs from pinned v86 backend")
 
 _COMPONENT_VTABLE_RVA = 0xA0E74
 _ACTIVE_VTABLE_RVA = 0x99B04
@@ -78,8 +80,8 @@ _MAX_COMPONENTS = 64
 
 _TOOLS = Path(__file__).resolve().parent
 _BASELINES = Path(os.environ.get("PROTEUS815_BASELINES", str(_TOOLS / "baselines")))
-BLANK_BASELINE = _BASELINES / "fresh_blank.pdsprj"
-BLANK_BASELINE_SHA256 = "6ff1455724ab3f27edd63331191e0234cd04318d42f24ce7547d1bc4408577e0"
+BLANK_BASELINE = _BASELINES / "blank815.pdsprj"
+BLANK_BASELINE_SHA256 = "6b260cdeeeda00cdb17099fc2924365f4fd0224cc2447a0eb98c5e2669109aa0"
 DCLOCK_BASELINE = _BASELINES / "dclock_named.pdsprj"
 DCLOCK_BASELINE_SHA256 = "bcee3ed8cc9c42bc01cd89e0737453c0f47b6ebc8dc20a61f89400ecbbbc161d"
 
@@ -175,6 +177,19 @@ class Snapshot:
             "noncomponent_count": self.noncomponent_count,
             "object_count": self.object_count,
         }
+
+
+def _stable_component(item: Component) -> tuple[Any, ...]:
+    """Fields that must not drift across unrelated native operations.
+
+    ``box`` is a native-recomputed bounds cache (label text metrics included);
+    the installed build can briefly return a slightly different box without
+    moving the object.  CTS, pins and flags are the real identity checks.
+    """
+    return (
+        item.index, item.reference, item.device, item.value, item.kind,
+        item.cts, item.flags, item.pins,
+    )
 
 
 @dataclass(frozen=True)
@@ -533,7 +548,7 @@ class SchematicSession:
             problems.append("target index is no longer present")
         if not problems:
             for index, (old, new) in enumerate(zip(before.components, after.components)):
-                if index != changed_index and old != new:
+                if index != changed_index and _stable_component(old) != _stable_component(new):
                     problems.append(f"unrelated component index {index} changed")
                     break
         if problems:
@@ -547,6 +562,151 @@ class SchematicSession:
     @staticmethod
     def _precondition(message: str) -> NativeToolError:
         return NativeToolError(message, phase="precondition")
+
+    def create_dclock(self, *, x: int, y: int) -> dict[str, Any]:
+        """Create one unnamed native DCLOCK GENERATOR at an explicit CTS.
+
+        The controller creates the real GENERATOR (type 187) in its default
+        unnamed state (label-valid word 0) and appends it to the verified
+        object list.  No NAME property is written; higher layers register it
+        under a logical catalog handle only.
+        """
+        for name, number in (("x", x), ("y", y)):
+            if isinstance(number, bool) or not isinstance(number, int) or not (-(2**31) <= number < 2**31):
+                raise self._precondition(f"{name} must be a signed 32-bit native coordinate")
+        if x % 254000 != 0 or y % 254000 != 0:
+            raise self._precondition("DCLOCK position must be a whole grid coordinate")
+        before_raw, _, _ = self._read_raw("inspect_before_create_dclock")
+        pending_raw = before_raw.get("pending_component", 0)
+        pending = int(pending_raw, 0) if isinstance(pending_raw, str) else int(pending_raw)
+        if pending != 0:
+            raise self._precondition(
+                "create_dclock requires no pending native autodraw object"
+            )
+        fields: dict[str, Any] = {"g_in_x": x, "g_in_y": y, "g_in_z": 0}
+        raw, receipt = self._request_once(
+            "create_dclock", _ctl.CMD_GG_CREATE_DCLOCK_ONCE, fields=fields
+        )
+        self._require_ok(
+            raw, command=_ctl.CMD_GG_CREATE_DCLOCK_ONCE, action="create_dclock",
+            receipt=receipt,
+        )
+        problems: list[str] = []
+        vtable = raw.get("gg_vtable_rva")
+        try:
+            vtable_value = int(vtable, 0) if isinstance(vtable, str) else vtable
+        except (TypeError, ValueError):
+            vtable_value = None
+        if vtable_value != 0xA2AC0 or raw.get("gg_type_id") != 187:
+            problems.append("native object is not the verified GENERATOR/DCLOCK class")
+        if raw.get("gg_list_add_called") != 1:
+            problems.append("native object list append was not confirmed")
+        if (raw.get("gg_cts_after_x"), raw.get("gg_cts_after_y"), raw.get("gg_cts_after_z")) != (x, y, 0):
+            problems.append("native DCLOCK CTS differs from the requested position")
+        if not isinstance(raw.get("gg_object"), int) or raw.get("gg_object", 0) <= 0:
+            problems.append("native DCLOCK object address is missing")
+        if problems:
+            raise NativeToolError(
+                "create_dclock: native readback failed: " + "; ".join(problems),
+                phase="verification", receipt=str(receipt), result=raw,
+            )
+        return {
+            "object_id": int(raw["gg_object"]), "x": x, "y": y,
+            "receipt": str(receipt), "raw": raw,
+        }
+
+    def set_dclock_stimulus(self, *, ordinal: int, text: str) -> dict[str, Any]:
+        """Replace one unnamed DCLOCK's persisted stimulus text (frequency).
+
+        ``text`` must be the complete script using the verified
+        {INIT=LOW}/{START=0}/{COUNT=-1}/{CLOCK=<decimal>} layout.  The native
+        command writes the bounded inline string, then proves readback plus
+        unchanged flags/valid/state/pin slots.  Changes are not saved here.
+        """
+        if isinstance(ordinal, bool) or not isinstance(ordinal, int) or ordinal < 0:
+            raise self._precondition("ordinal must be a non-negative integer")
+        if (not isinstance(text, str) or not text or len(text) > 48
+                or not text.isascii() or "\x00" in text):
+            raise self._precondition("DCLOCK stimulus text must be a short NUL-free ASCII script")
+        raw, receipt = self._request_once(
+            "set_dclock_stimulus", _ctl.CMD_GI_SET_DCLOCK_TEXT_ONCE,
+            fields={"g_in_label_kind": ordinal, "g_in_value": text},
+        )
+        self._require_ok(
+            raw, command=_ctl.CMD_GI_SET_DCLOCK_TEXT_ONCE,
+            action="set_dclock_stimulus", receipt=receipt,
+        )
+        problems: list[str] = []
+        if raw.get("gs_requested") != 1 or raw.get("gs_guard_ok") != 1:
+            problems.append("native DCLOCK text guard/readback was not confirmed")
+        if raw.get("gs_text_after") != text:
+            problems.append("native persisted DCLOCK text differs from the requested text")
+        for base in ("flags", "valid", "state"):
+            if raw.get(f"gs_{base}_before") != raw.get(f"gs_{base}_after"):
+                problems.append(f"adjacent DCLOCK field {base} changed")
+        if problems:
+            raise NativeToolError(
+                "set_dclock_stimulus: " + "; ".join(problems),
+                phase="verification", receipt=str(receipt), result=raw,
+            )
+        return {
+            "object_id": raw.get("gs_object"),
+            "text_before": raw.get("gs_text_before"),
+            "text_after": raw.get("gs_text_after"),
+            "written": raw.get("gs_called") == 1,
+            "receipt": str(receipt), "raw": raw,
+        }
+
+    def remove_native(self, *, kind: str, target: int) -> dict[str, Any]:
+        """Remove one unwired object (kind='object') or direct wire (kind='wire').
+
+        Only a free object whose native pins carry no link and an ordinary
+        direct pin-to-pin wire without a DOT junction can be removed.  The
+        controller unlinks through the installed LXLCORE DLIST remove and
+        proves the resulting list counts.  Changes are not saved here.
+        """
+        if kind not in ("object", "wire"):
+            raise self._precondition("kind must be 'object' or 'wire'")
+        if isinstance(target, bool) or not isinstance(target, int) or target <= 0:
+            raise self._precondition("target must be a positive native object address")
+        raw, receipt = self._request_once(
+            "remove_native", _ctl.CMD_G_REMOVE_ONCE,
+            fields={"gr_in_kind": 0 if kind == "object" else 1, "gr_in_target": target},
+        )
+        self._require_ok(
+            raw, command=_ctl.CMD_G_REMOVE_ONCE, action="remove_native", receipt=receipt,
+        )
+        problems: list[str] = []
+        if raw.get("gr_requested") != 1 or raw.get("gr_guard_ok") != 1:
+            problems.append("native removal guard/list readback was not confirmed")
+        if raw.get("gr_called") != 1:
+            problems.append("native DLIST remove was not called")
+        if raw.get("gr_still_listed") != 0:
+            problems.append("target is still listed after removal")
+        before_obj, after_obj = raw.get("gr_object_count_before"), raw.get("gr_object_count_after")
+        before_wire, after_wire = raw.get("gr_wire_count_before"), raw.get("gr_wire_count_after")
+        if kind == "object":
+            if (not isinstance(before_obj, int) or not isinstance(after_obj, int)
+                    or after_obj != before_obj - 1):
+                problems.append("object list did not shrink by exactly one")
+            if before_wire != after_wire:
+                problems.append("wire list changed while removing an object")
+        else:
+            if (not isinstance(before_wire, int) or not isinstance(after_wire, int)
+                    or after_wire != before_wire - 1):
+                problems.append("wire list did not shrink by exactly one")
+            if before_obj != after_obj:
+                problems.append("object list changed while removing a wire")
+            if raw.get("gr_links_cleared") != 2:
+                problems.append("both wire endpoint links were not cleared")
+        if problems:
+            raise NativeToolError(
+                "remove_native: " + "; ".join(problems),
+                phase="verification", receipt=str(receipt), result=raw,
+            )
+        return {
+            "kind": kind, "target": target, "receipt": str(receipt), "raw": raw,
+        }
 
     def create_component(
         self,
@@ -601,7 +761,8 @@ class SchematicSession:
             problems.append("terminal count changed")
         if len(indexes) != 1 or indexes[0] != len(before.components):
             problems.append("new native pending object is not the sole appended component")
-        if list(after.components[: len(before.components)]) != list(before.components):
+        if ([_stable_component(item) for item in after.components[: len(before.components)]]
+                != [_stable_component(item) for item in before.components]):
             problems.append("an existing component changed")
         if not problems:
             target = after.components[indexes[0]]

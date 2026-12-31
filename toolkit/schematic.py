@@ -12,7 +12,7 @@ Callers address a project once, then use references or stable catalog IDs::
     with SchematicTool.new(run_dir) as tool:
         u1 = tool.add_component("U1:A", "74LS04", x=-10 * K, y=0)
         u1_by_id = tool.get(u1.component_id)
-        tool.rotate_right_90(u1.component_id)
+        tool.rotate(u1.component_id)
         tool.connect(u1.component_id + ":A", "S1:Q0", net="N_A")
         tool.save_copy(output)
 
@@ -22,7 +22,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +37,24 @@ _TOOLS = Path(__file__).resolve().parent
 DEFAULT_CATALOG = _TOOLS / "schematic_catalog.sqlite3"
 _ACTIVE_PREFIXES = {"LOGICSTATE": "S", "LOGICPROBE": "P"}
 _AUTO_NUMBERED = {"RES": "R"}
+_CLOCK_SCRIPT_PREFIX = "{INIT=LOW}\n{START=0}\n{COUNT=-1}\n{CLOCK="
+_CLOCK_SCRIPT_MAX_CHARS = 48
+
+
+def _dclock_script_for_hz(hz: float) -> str:
+    """Format the complete DCLOCK stimulus script for a positive frequency."""
+    raw = f"{hz:.6f}".rstrip("0")
+    if raw.endswith("."):
+        raw += "0"
+    if float(raw) <= 0.0:
+        raise flow.NativeToolError("时钟频率太小，无法用 CLOCK 小数脚本表示", phase="precondition")
+    text = _CLOCK_SCRIPT_PREFIX + raw + "}\n"
+    if len(text) > _CLOCK_SCRIPT_MAX_CHARS:
+        raise flow.NativeToolError(
+            f"时钟频率数值过长：完整激励脚本超过 {_CLOCK_SCRIPT_MAX_CHARS} 个字符",
+            phase="precondition",
+        )
+    return text
 
 
 class SchematicTool:
@@ -287,6 +307,136 @@ class SchematicTool:
         self.session.create_terminal(kind=kind, label=name, x=x, y=y)
         self.refresh()
         return self.get(name)
+
+    def add_dclock(self, *, x: int, y: int) -> CatalogComponent:
+        """Create one unnamed native DCLOCK and register a logical handle.
+
+        The project stores no NAME property for this generator (the native
+        label-valid word stays 0).  The catalog registers it as ``CLK<n>``
+        (1-based order among DCLOCKs) purely as an endpoint handle such as
+        ``CLK1:P0``; the handle is never written into the project file.
+        """
+        made = self.session.create_dclock(x=x, y=y)
+        self.refresh()
+        for item in self.list(kind="dclock"):
+            if item.native_object_id == made["object_id"]:
+                return item
+        raise flow.NativeToolError(
+            "add_dclock: created DCLOCK was not registered by the catalog refresh",
+            phase="verification", receipt=made["receipt"],
+        )
+
+    def set_dclock_frequency(self, identifier: str, hz: float) -> CatalogComponent:
+        """Set one unnamed DCLOCK's persisted CLOCK frequency in Hz.
+
+        Only the persisted stimulus text is changed; the complete verified
+        script layout is kept and the other three lines stay identical.
+        The result is read back through a fresh catalog refresh.
+        """
+        before = self.get(identifier)
+        if before.kind != model.KIND_DCLOCK:
+            raise flow.NativeToolError(
+                f"{before.kind} 不是 DCLOCK，不能设置时钟频率", phase="precondition"
+            )
+        if isinstance(hz, bool) or not isinstance(hz, (int, float)):
+            raise flow.NativeToolError("hz 必须是正的实数", phase="precondition")
+        value = float(hz)
+        if not math.isfinite(value) or value <= 0.0:
+            raise flow.NativeToolError("hz 必须是有限的正数", phase="precondition")
+        text = _dclock_script_for_hz(value)
+        match = re.fullmatch(r"CLK([1-9][0-9]*)", before.reference)
+        if match is None:
+            raise flow.NativeToolError(
+                f"DCLOCK 逻辑句柄 {before.reference!r} 不是 CLKn 形式",
+                phase="precondition",
+            )
+        ordinal = int(match.group(1)) - 1
+        self.session.set_dclock_stimulus(ordinal=ordinal, text=text)
+        self.refresh()
+        after = self.get(before.component_id)
+        if after.value != text:
+            # With a nonzero native autodraw pending pointer the inventory
+            # intentionally reuses cached DCLOCK facts (stale geometry), so
+            # the catalog keeps the previous script until save/reopen.  The
+            # native command already verified the persisted text readback;
+            # report that verified value without rewriting the catalog by hand.
+            after = replace(after, value=text, stale=True)
+        return after
+
+    def remove_component(self, identifier: str) -> CatalogComponent:
+        """Delete one unwired COMPONENT/ACTIVE/TERMINAL/DCLOCK object.
+
+        The native command refuses any object that still owns or receives a
+        wire.  Removing a DCLOCK is limited to a schematic with exactly one
+        DCLOCK, because remaining handles would otherwise be renumbered.
+        """
+        before = self.get(identifier)
+        allowed = {
+            model.KIND_COMPONENT, model.KIND_ACTIVE,
+            model.KIND_TERMINAL, model.KIND_DCLOCK,
+        }
+        if before.kind not in allowed:
+            raise flow.NativeToolError(
+                f"{before.kind} 不支持删除；只能删除未接线的普通元件/ACTIVE/端子/DCLOCK",
+                phase="precondition",
+            )
+        if before.kind == model.KIND_DCLOCK:
+            if len(self.list(kind=model.KIND_DCLOCK)) != 1:
+                raise flow.NativeToolError(
+                    "多个 DCLOCK 时按序句柄会重排；先只支持删除唯一的 DCLOCK",
+                    phase="precondition",
+                )
+        if any(pin.link is not None and pin.link != 0 for pin in before.pins):
+            raise flow.NativeToolError(
+                f"{before.reference} 仍有已接线引脚；先删除连线", phase="precondition"
+            )
+        self.session.remove_native(kind="object", target=before.native_object_id)
+        if before.kind == model.KIND_TERMINAL:
+            self.session.state["terminals"] = [
+                item for item in self.session.state.get("terminals", [])
+                if item.get("label") != before.reference
+            ]
+            self.session._save_state()
+        self.refresh()
+        if any(item.component_id == before.component_id for item in self.list()):
+            raise flow.NativeToolError(
+                "remove_component: refreshed catalog still contains the removed record",
+                phase="verification",
+            )
+        return before
+
+    def remove_wire(self, wire_id: str) -> dict[str, Any]:
+        """Delete one ordinary direct pin-to-pin wire by its ledger id.
+
+        DCLOCK composite wires (stub/main/DOT) and branch wires joined at a
+        native DOT junction are refused by the native guard.  The ledger entry
+        is removed only after the native removal succeeded and verified.
+        """
+        if not isinstance(wire_id, str) or not wire_id:
+            raise flow.NativeToolError("wire_id 必须是非空字符串", phase="precondition")
+        wires = self.session.state["wires"]
+        matches = [item for item in wires if item.get("id") == wire_id]
+        if len(matches) != 1:
+            raise flow.NativeToolError(
+                f"导线账本里没有唯一 id {wire_id!r}", phase="precondition"
+            )
+        entry = matches[0]
+        if entry.get("kind") is not None:
+            raise flow.NativeToolError(
+                "DCLOCK 复合接法/带 DOT 的导线不支持单条删除；请从保存副本重来",
+                phase="precondition",
+            )
+        target = entry.get("native_pointer")
+        if isinstance(target, bool) or not isinstance(target, int) or target <= 0:
+            raise flow.NativeToolError("该导线账本记录没有可用的原生指针", phase="precondition")
+        self.session.remove_native(kind="wire", target=target)
+        self.session.state["wires"] = [
+            item for item in self.session.state["wires"]
+            if item.get("id") != wire_id
+        ]
+        self.session._save_state()
+        self.refresh()
+        return entry
 
     # ---- geometry changes -------------------------------------------------
 

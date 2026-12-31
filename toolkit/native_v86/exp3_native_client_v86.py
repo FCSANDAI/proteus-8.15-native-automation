@@ -197,13 +197,13 @@ BASE = Path(__file__).resolve().parent
 # v18 appends target pin data and adds guarded pin readback, target VALUE hide,
 # and target reference-only save. It must never be run with create commands on
 # an already-populated document.
-DLL = BASE / "exp3_native_ctl_v84.dll"
+DLL = BASE / "exp3_native_ctl_v86.dll"
 ADDR_HELPER = BASE / "exp3_addr32.exe"
 PDS_EXE = Path(
     r"C:\Program Files (x86)\Labcenter Electronics\Proteus 8 Professional\BIN\PDS.EXE"
 )
 PDS_SHA256 = "6f0753782f9ee29b38f456e78e24ecc413f3d57d2ceece7456e5ad115a0f5b17"
-ABI = 0x33435878
+ABI = 0x3343587a
 CMD_STATE = 1
 CMD_CREATE_SCHEMATIC = 2
 CMD_INSPECT_PLACEMENT = 3
@@ -256,6 +256,8 @@ CMD_GG_ASSIGN_NAME_ONCE = 72
 CMD_GP_PROPERTY_TOOL_ONCE = 80
 CMD_GI_INSPECT_DCLOCK_READONLY = 81
 CMD_G_TRANSLATE_ONCE = 82
+CMD_GI_SET_DCLOCK_TEXT_ONCE = 83
+CMD_G_REMOVE_ONCE = 84
 EXP3_PATH_CHARS = 520
 
 STATUS = {
@@ -325,6 +327,8 @@ STATUS = {
     80: "GP_NOT_READY",
     81: "GP_RESULT_MISMATCH",
     82: "GI_INSPECT_MISMATCH",
+    83: "GI_SET_MISMATCH",
+    84: "G_REMOVE_MISMATCH",
 }
 
 
@@ -948,10 +952,36 @@ class Exp3CtlRequest(ctypes.Structure):
         ("gi_label0", ctypes.c_char * 32),
         ("gi_label1", ctypes.c_char * 32),
         ("gi_text", ctypes.c_char * 256),
+        ("gs_requested", ctypes.c_uint32),
+        ("gs_guard_ok", ctypes.c_uint32),
+        ("gs_called", ctypes.c_uint32),
+        ("gs_object", ctypes.c_uint32),
+        ("gs_flags_before", ctypes.c_uint32),
+        ("gs_flags_after", ctypes.c_uint32),
+        ("gs_valid_before", ctypes.c_uint32),
+        ("gs_valid_after", ctypes.c_uint32),
+        ("gs_state_before", ctypes.c_uint32),
+        ("gs_state_after", ctypes.c_uint32),
+        ("gs_len", ctypes.c_uint32),
+        ("gs_text_before", ctypes.c_char * 256),
+        ("gs_text_after", ctypes.c_char * 256),
+        ("gr_requested", ctypes.c_uint32),
+        ("gr_guard_ok", ctypes.c_uint32),
+        ("gr_called", ctypes.c_uint32),
+        ("gr_kind", ctypes.c_uint32),
+        ("gr_target", ctypes.c_uint32),
+        ("gr_object_count_before", ctypes.c_uint32),
+        ("gr_object_count_after", ctypes.c_uint32),
+        ("gr_wire_count_before", ctypes.c_uint32),
+        ("gr_wire_count_after", ctypes.c_uint32),
+        ("gr_links_cleared", ctypes.c_uint32),
+        ("gr_still_listed", ctypes.c_uint32),
+        ("gr_in_kind", ctypes.c_uint32),
+        ("gr_in_target", ctypes.c_uint32),
     ]
 
 
-assert ctypes.sizeof(Exp3CtlRequest) == 136688, ctypes.sizeof(Exp3CtlRequest)
+assert ctypes.sizeof(Exp3CtlRequest) == 137296, ctypes.sizeof(Exp3CtlRequest)
 assert Exp3CtlRequest.path.offset == 116
 assert Exp3CtlRequest.title.offset == 636
 assert Exp3CtlRequest.note.offset == 764

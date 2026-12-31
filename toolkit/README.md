@@ -14,9 +14,9 @@
 | `schematicdb.py` | SQLite 目录：稳定 ID、名称、几何、文件绑定与线账本；原生读回仍是最终依据 |
 | `schematicwire.py` | 按类别分派的布线、端点方向、从已有网分接、写后核对 |
 | `router_core.py` | 只读的正交 Dijkstra 布线规划；避开符号外廓，禁止线重叠 |
-| `native_v84/exp3_native_client_v84.py` | Windows/ctypes 驱动：版本检查、请求发送、原始回执 |
-| `native_v84/exp3_native_ctl_v84.c` | 32 位原生控制器源码；在 PDS 内执行，并把调用排到 GUI 线程 |
-| `native_v84/exp3_addr32.c` | 32 位地址辅助程序源码：给出目标进程兼容的 Win32 函数地址 |
+| `native_v86/exp3_native_client_v86.py` | Windows/ctypes 驱动：版本检查、请求发送、原始回执 |
+| `native_v86/exp3_native_ctl_v86.c` | 32 位原生控制器源码；在 PDS 内执行，并把调用排到 GUI 线程 |
+| `native_v86/exp3_addr32.c` | 32 位地址辅助程序源码：给出目标进程兼容的 Win32 函数地址 |
 | [`docs/SCHEMATIC_API.md`](docs/SCHEMATIC_API.md) | 对外方法、前置条件、结果和已知边界 |
 
 ## 架构与调用流程
@@ -30,7 +30,7 @@ SchematicTool（公开 API）
    │    │    └─ router_core：只读正交 Dijkstra 路径规划
    │    └─ 每步原始回执 + 线/端子账本
    ├─ SchematicCatalog（schematicdb）：SQLite 稳定 ID、几何、分支
-   └─ exp3_native_client_v84.py：Win32/ctypes 传输、检查、等待
+   └─ exp3_native_client_v86.py：Win32/ctypes 传输、检查、等待
             │
             ▼
        自有 PDS 进程（32 位）
@@ -51,15 +51,17 @@ SchematicTool（公开 API）
 ### 已实现
 
 - **工程：** 从空白基线新建工作副本、打开保存件、另存到新路径；关闭时只结束自己启动的 PDS。
-- **元件和端子：** 添加普通/有源元件和端子，读回类别、位号、引脚、坐标与范围；隐藏 VALUE；对未接线的普通/有源元件右转 90°或平移。端子支持 `DEFAULT`、`INPUT`、`OUTPUT`、`BIDIR`、`POWER`、`GROUND`、`CHASSIS`、`RETURN`、`DYNAMIC`、`BUS`、`TESTPOINT`、`NC`。
+- **元件和端子：** 添加普通/有源元件和端子，读回类别、位号、引脚、坐标与范围；隐藏 VALUE；对未接线的普通/有源元件右转 90°或平移。端子支持 `DEFAULT`、`INPUT`、`OUTPUT`、`BIDIR`、`POWER`、`GROUND`、`CHASSIS`、`RETURN`、`DYNAMIC`、`BUS`、`TESTPOINT`、`NC`。可以用器件名 `$IOSCILLOSCOPE` 创建虚拟示波器对象（ACTIVE，引脚 `A`/`B`/`C`/`D`），并像普通元件一样接线、保存和重开核对；不包含仿真控制或波形读取。
 - **接线：** 接两个空闲且图上可见的引脚；可自动走正交线、传显式路径，或从已有线做 T 分支。写后核对端子、导线、结点和引脚挂接。
 - **记录和核对：** SQLite 记稳定 ID、名称、几何版本与布线账本；原生读回为准。`verify()` 核对类别、数量、连接点和账本；保存后可用新进程重开确认。
-- **DCLOCK：** 当前只支持从已验证的命名基线进入；具体能读什么、怎么接，见 [API 文档](docs/SCHEMATIC_API.md)，不在使用说明里展开。
+- **DCLOCK：** 在已稳定的原理图上用 `add_dclock(x=…, y=…)` 从零创建未命名 DCLOCK（GENERATOR type 187，不写 `NAME`），可连续追加多个；API 用逻辑句柄 `CLK1`、`CLK2`… 表示，`set_dclock_frequency(identifier, hz)` 可改持久激励频率。具体读取规则和接法见 [API 文档](docs/SCHEMATIC_API.md)。
+- **有限删除：** `remove_component(identifier)` 删除一个未接线的 COMPONENT/ACTIVE/TERMINAL/DCLOCK（唯一 DCLOCK 才可删）；`remove_wire(wire_id)` 按账本 id 删除一条普通两点直连 WIRE。
 
 ### 有限支持
 
 - **版本：** 只针对 Proteus 8.15 SP1（`PDS.EXE` 8.15.34318）。换补丁版或模块布局后要重新定位并验证。
-- **DCLOCK 和库器件：** `SchematicTool.new()` 不含 DCLOCK，目前只能用已验证的命名基线。实验中从空白创建未命名 `?` DCLOCK 能接线、保存重开并仿真出时钟，但读取器仍只认 `CLK1`，从零创建还没接入公开接口。任意库器件、子电路或参考设计不保证适用。
+- **DCLOCK 和库器件：** `SchematicTool.new()` 的空白基线不含 DCLOCK，需要用 `add_dclock` 创建。当前支持多个未命名 DCLOCK（逻辑句柄按对象列表顺序编号），旧的命名基线只保留兼容读取。任意库器件、子电路或参考设计不保证适用。
+- **删除：** 只支持未接线对象和普通两点直连 WIRE。DCLOCK 复合接法（stub/DOT）、T 分支/DOT 导线、已接线对象不能直接删；刚创建且仍被原生 pending 指向的对象要先保存并新进程重开；多个 DCLOCK 并存时不能删其中单个。
 - **命名：** 位号唯一、可打印 ASCII；`RES`、`LOGICSTATE`、`LOGICPROBE` 受原生顺序编号约束，其他 ACTIVE 类器件不要假定任意位号都能在重开后保留。
 - **移动和旋转：** 只支持未接线的 COMPONENT/ACTIVE；平移坐标要在原生网格上。已接线对象、DCLOCK、TERMINAL 不支持通用移动/旋转。
 - **布线：** 自动布线只搜当前主视口的坐标范围，超界会拒绝；隐藏电源脚即使 getter 能读到坐标，也未必是图上可接的脚。
@@ -67,10 +69,10 @@ SchematicTool（公开 API）
 
 ### 还没做
 
-- **删除：** 元件、端子、导线、DOT 都没有删除接口；复制、粘贴、选择和撤销/重做也没做。Proteus 本身能删，是这份工具没有封装。
+- **删除：** DOT、复合时钟接法、T 分支导线没有单条删除；复制、粘贴、选择和撤销/重做也没做。Proteus 本身能删，是这份工具没有封装。
 - **编辑：** 不能改现有元件的值、属性或标注（只能隐藏 VALUE）；没有通用属性编辑器。旋转只有未接线元件的 90°右转，已接线对象和 DCLOCK/TERMINAL 不能通用移动或旋转。
-- **图纸功能：** 没有自动摆位、网表生成或导入、BOM、ERC、总线、跨页/层次图、子电路、端口映射、跨工程引用、仿真控制、逻辑验证、固件/器件模型配置或虚拟仪器操作。
-- **其它：** DCLOCK 从零创建还没有接入公开接口（底层实验已跑通），不支持其他 GENERATOR；没有跨版本自动适配、失败自动恢复、回滚或重试。
+- **图纸功能：** 没有自动摆位、网表生成或导入、BOM、ERC、总线、跨页/层次图、子电路、端口映射、跨工程引用、仿真控制、逻辑验证、固件/器件模型配置；虚拟仪器只验证了 `$IOSCILLOSCOPE` 的对象创建、接线和保存重开，不含波形读取或仪器参数编辑。
+- **其它：** 不支持 DCLOCK 以外的 GENERATOR 类型；没有跨版本自动适配、失败自动恢复、回滚或重试。
 
 工具读回成功只说明接口和几何状态对上了，不表示电路逻辑正确。底层 C 源码里保留的早期实验命令也不等于公开功能。
 
@@ -78,11 +80,11 @@ SchematicTool（公开 API）
 
 1. **同版本的授权 Proteus。** 实际验证为 Windows 11 上的 Proteus 8.15 SP1，`PDS.EXE` 文件版本 8.15.34318，SHA-256：
    `6f0753782f9ee29b38f456e78e24ecc413f3d57d2ceece7456e5ad115a0f5b17`。
-   客户端默认路径是 `C:\Program Files (x86)\Labcenter Electronics\Proteus 8 Professional\BIN\PDS.EXE`；安装位置不同时，在自己的副本里调整 `native_v84/exp3_native_client_v84.py` 的 `PDS_EXE`。
-2. **自行构建 32 位原生控制器。** 本仓库不传 DLL 或 EXE。作者环境使用 TDM-GCC 9.2.0 构建 32 位产物；需生成 `native_v84/exp3_native_ctl_v84.dll` 和 `native_v84/exp3_addr32.exe`。`schematicflow.py` 固定了 v84 客户端和 DLL 的 SHA-256，其中一个期望值是 `7e9e82fee698b9682fae0dad37e297393113a0039b24c7982dd8844eee2a6248`。重新编译通常会得到不同哈希：只有在核对源码与产物后，才在自己的私有副本中更新此门禁；不要从不明来源下载同名 DLL。
+   客户端默认路径是 `C:\Program Files (x86)\Labcenter Electronics\Proteus 8 Professional\BIN\PDS.EXE`；安装位置不同时，在自己的副本里调整 `native_v86/exp3_native_client_v86.py` 的 `PDS_EXE`。
+2. **自行构建 32 位原生控制器。** 本仓库不传 DLL 或 EXE。作者环境使用 TDM-GCC 9.2.0 构建 32 位产物；需生成 `native_v86/exp3_native_ctl_v86.dll` 和 `native_v86/exp3_addr32.exe`。`schematicflow.py` 固定了 v86 客户端和 DLL 的 SHA-256，DLL 期望值是 `7faa779880bc01a5ce2b2f8724e2d43cb2f18eb960ec6d82b27f87edb90def29`。重新编译通常会得到不同哈希：只有在核对源码与产物后，才在自己的私有副本中更新此门禁；不要从不明来源下载同名 DLL。
 3. **准备基线工程文件。** 仓库不附带 `.pdsprj`。在 `toolkit/baselines/` 放置：
-   - `fresh_blank.pdsprj`：SHA-256 `6ff1455724ab3f27edd63331191e0234cd04318d42f24ce7547d1bc4408577e0`（普通空白图）；
-   - `dclock_named.pdsprj`：SHA-256 `bcee3ed8cc9c42bc01cd89e0737453c0f47b6ebc8dc20a61f89400ecbbbc161d`（含已在 8.15 SP1 命名并验证的 DCLOCK）。
+   - `blank815.pdsprj`：SHA-256 `6b260cdeeeda00cdb17099fc2924365f4fd0224cc2447a0eb98c5e2669109aa0`（`new()` 使用的普通空白图）；
+   - `dclock_named.pdsprj`（可选）：SHA-256 `bcee3ed8cc9c42bc01cd89e0737453c0f47b6ebc8dc20a61f89400ecbbbc161d`（含已在 8.15 SP1 命名并验证的 DCLOCK，只供旧命名基线兼容入口）。
 
    也可设置 `PROTEUS815_BASELINES` 指向另一个目录。基线中的名称与哈希不能随便用其他版本或自制文件替换。
 4. **Python 3.14.2 64 位，只用标准库。** 从 `toolkit/` 目录运行，使同目录模块可被导入。数据库默认写到 `toolkit/schematic_catalog.sqlite3`。
@@ -125,4 +127,4 @@ with unified.SchematicTool.open(run_dir / "parts.pdsprj", next_dir) as tool:
 
 - 本发布不附 Proteus、Ghidra、REA 等软件，也不附编译后的 DLL/EXE 或 `.pdsprj` 基线；不能当成开箱即用安装包。
 - 不包含测试套件、测试回执、截图、课程报告或交接进度记录。接口保证来自实现里的前置/后置校验和作者环境的真实回归；换版本或重新编译后不能直接沿用结论。
-- 旧 v82 专用 DCLOCK 接口、旧版本实验和未纳入统一入口的命令都不在本包中；只保留统一 `SchematicTool` 及其 v84 后端。
+- 旧版专用 DCLOCK 接口、旧版本实验和未纳入统一入口的命令都不在本包中；只保留统一 `SchematicTool` 及其 v86 后端。

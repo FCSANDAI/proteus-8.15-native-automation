@@ -4,7 +4,7 @@ flowchart TB
   Caller["本地 Python 调用方"] --> Tool["SchematicTool<br/>统一公开边界"]:::boundary
   Tool --> Build["工程建立与关闭<br/>new / open / close"]
   Tool --> Identity["名称与端点解析<br/>位号或稳定 ID"]
-  Tool --> Objects["对象操作<br/>创建、隐藏标签、旋转、平移"]
+  Tool --> Objects["对象操作<br/>创建、隐藏标签、旋转、平移、删除未接线对象"]
   Tool --> Links["接线与核对<br/>直连、分接、账本验证"]
   Tool --> Save["另存登记<br/>只写尚不存在的新文件"]
   Tool --> Lookup["目录查询<br/>get / list / ledger_state"]

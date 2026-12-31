@@ -18,7 +18,7 @@
 /* v79: adds a guarded single call of the registered Property Assignment Tool
  * handler on the GUI thread, for a manually selected DCLOCK in a new 8.15
  * project.  Existing commands are not called by the v79 host runner. */
-#define EXP3_CTL_ABI 0x33435878u
+#define EXP3_CTL_ABI 0x3343587au
 
 #define EXP3_CMD_STATE            1u
 #define EXP3_CMD_CREATE_SCHEMATIC 2u
@@ -76,6 +76,8 @@
 #define EXP3_CMD_GP_PROPERTY_TOOL_ONCE 80u
 #define EXP3_CMD_GI_INSPECT_DCLOCK_READONLY 81u
 #define EXP3_CMD_G_TRANSLATE_ONCE 82u
+#define EXP3_CMD_GI_SET_DCLOCK_TEXT_ONCE 83u
+#define EXP3_CMD_G_REMOVE_ONCE 84u
 #define EXP3_PRIMS_RVA_SETTEXT 0x6cc0u
 
 #define EXP3_STATUS_OK                      0u
@@ -144,6 +146,8 @@
 #define EXP3_STATUS_GP_NOT_READY 80u
 #define EXP3_STATUS_GP_RESULT_MISMATCH 81u
 #define EXP3_STATUS_GI_INSPECT_MISMATCH 82u
+#define EXP3_STATUS_GI_SET_MISMATCH 83u
+#define EXP3_STATUS_G_REMOVE_MISMATCH 84u
 
 #define EXP3_INSPECT_ISIS_PRESENT      (1u << 0)
 #define EXP3_INSPECT_SECONDARY_VTABLE  (1u << 1)
@@ -917,6 +921,34 @@ typedef struct _EXP3_CTL_REQUEST {
     char gi_label0[32];
     char gi_label1[32];
     char gi_text[256];
+    /* v86: DCLOCK stimulus text update (frequency) evidence. */
+    uint32_t gs_requested;
+    uint32_t gs_guard_ok;
+    uint32_t gs_called;
+    uint32_t gs_object;
+    uint32_t gs_flags_before;
+    uint32_t gs_flags_after;
+    uint32_t gs_valid_before;
+    uint32_t gs_valid_after;
+    uint32_t gs_state_before;
+    uint32_t gs_state_after;
+    uint32_t gs_len;
+    char gs_text_before[256];
+    char gs_text_after[256];
+    /* v86: generic object/wire removal evidence and inputs. */
+    uint32_t gr_requested;
+    uint32_t gr_guard_ok;
+    uint32_t gr_called;
+    uint32_t gr_kind;
+    uint32_t gr_target;
+    uint32_t gr_object_count_before;
+    uint32_t gr_object_count_after;
+    uint32_t gr_wire_count_before;
+    uint32_t gr_wire_count_after;
+    uint32_t gr_links_cleared;
+    uint32_t gr_still_listed;
+    uint32_t gr_in_kind;
+    uint32_t gr_in_target;
 } EXP3_CTL_REQUEST;
 
 typedef char exp3_assert_path_offset
@@ -928,7 +960,7 @@ typedef char exp3_assert_note_offset
 typedef char exp3_assert_old_prefix_size
     [(offsetof(EXP3_CTL_REQUEST, g_count) == 9024) ? 1 : -1];
 typedef char exp3_assert_struct_size
-    [(sizeof(EXP3_CTL_REQUEST) == 136688) ? 1 : -1];
+    [(sizeof(EXP3_CTL_REQUEST) == 137296) ? 1 : -1];
 
 typedef void (__attribute__((thiscall)) *EXP3_CREATE_DESIGN_PROJECT_FN)(
     void *project, int create_design, int create_layout, int create_firmware);
@@ -7314,10 +7346,11 @@ static int gg_create_dclock_once(EXP3_CTL_REQUEST *req) {
         return 0;
     }
     isis = req->isis_module;
-    /* inspect_object_list counts the list header sentinel as one entry. */
-    if (req->object_count != 1u || req->first_object != req->object_list_head ||
-        req->pending_component != 0u) {
-        set_note(req, "DCLOCK creation requires a verified fresh blank schematic; no call made");
+    /* v85: allow appending a DCLOCK to a settled, non-empty verified schematic
+     * as well as creating the first one in a fresh blank.  No pending autodraw
+     * operation may exist while the native list is modified. */
+    if (req->pending_component != 0u || req->object_count == 0u) {
+        set_note(req, "DCLOCK creation requires a settled schematic with no pending object; no call made");
         req->status = EXP3_STATUS_GG_CREATE_MISMATCH;
         return 0;
     }
@@ -7438,11 +7471,34 @@ static int gg_create_dclock_once(EXP3_CTL_REQUEST *req) {
             req->status = EXP3_STATUS_GG_CREATE_MISMATCH;
             return 0;
         }
+        if (first != obj + 0x10u || last != obj + 0x10u) {
+            set_note(req, "DCLOCK is not the sole linked list member after list-add; stop, do not retry");
+            req->status = EXP3_STATUS_GG_CREATE_MISMATCH;
+            return 0;
+        }
+    } else if (first != 0u && last != 0u) {
+        uint32_t previous_last = last, next_after_previous = 0;
+        req->gg_list_add_called = 1u;
+        add_fn_ptr((void *)(uintptr_t)header, obj, 1u);
+        if (!read_target_u32(header, &first) || !read_target_u32(header + 4u, &last) ||
+            !read_target_u32(previous_last, &next_after_previous)) {
+            set_note(req, "DCLOCK list-append returned, but list links cannot be re-read; stop, do not retry");
+            req->status = EXP3_STATUS_GG_CREATE_MISMATCH;
+            return 0;
+        }
+        if (first == 0u || last != obj + 0x10u || next_after_previous != obj + 0x10u) {
+            set_note(req, "DCLOCK was not appended at the verified tail of the object list; stop, do not retry");
+            req->status = EXP3_STATUS_GG_CREATE_MISMATCH;
+            return 0;
+        }
+    } else {
+        set_note(req, "object list has exactly one nonzero endpoint; refusing to modify the list");
+        req->status = EXP3_STATUS_GG_CREATE_MISMATCH;
+        return 0;
     }
-    if (first != obj + 0x10u || last != obj + 0x10u ||
-        !read_target_u32(obj + 0x10u, &next) || next != 0u ||
+    if (!read_target_u32(obj + 0x10u, &next) || next != 0u ||
         !read_target_u32(obj + 0x28u, &flags_after)) {
-        set_note(req, "DCLOCK object is not the sole correctly linked list member; stop, do not retry");
+        set_note(req, "DCLOCK object is not a correctly linked list tail; stop, do not retry");
         req->status = EXP3_STATUS_GG_CREATE_MISMATCH;
         return 0;
     }
@@ -7653,11 +7709,11 @@ static int gg_save_copy(EXP3_CTL_REQUEST *req) {
     uint32_t vptr = 0, type_id = 0, first = 0, last = 0, obj = 0;
 
     if (!inspect_placement_state(req)) return 0;
-    if (req->object_count != 2u || req->first_object != req->object_list_head ||
+    if (req->object_count < 2u || req->first_object != req->object_list_head ||
         !read_target_u32(req->object_list_head, &first) ||
         !read_target_u32(req->object_list_head + 4u, &last) ||
-        first == 0u || first != last || first == req->object_list_head) {
-        set_note(req, "DCLOCK save requires exactly one verified DCLOCK GENERATOR object; nothing saved");
+        first == 0u || last == 0u || first == req->object_list_head) {
+        set_note(req, "DCLOCK save requires a non-empty verified object list; nothing saved");
         req->status = EXP3_STATUS_GG_SAVE_MISMATCH;
         return 0;
     }
@@ -7667,7 +7723,7 @@ static int gg_save_copy(EXP3_CTL_REQUEST *req) {
         vptr != req->isis_module + EXP3_ISIS_RVA_GENERATOR_VTABLE ||
         !read_target_u32(obj + 0x3cu, &type_id) ||
         type_id != EXP3_GENERATOR_TYPE_DCLOCK) {
-        set_note(req, "DCLOCK save requires the sole object to verify as GENERATOR type 0xbb; nothing saved");
+        set_note(req, "DCLOCK save requires the first linked object to verify as GENERATOR type 0xbb; nothing saved");
         req->status = EXP3_STATUS_GG_SAVE_MISMATCH;
         return 0;
     }
@@ -7890,7 +7946,7 @@ static __attribute__((noinline)) int gp_property_tool_once(EXP3_CTL_REQUEST *req
  */
 static int gi_inspect_dclock_readonly(EXP3_CTL_REQUEST *req) {
     uint32_t isis = 0, node = 0, next = 0, obj = 0, vptr = 0;
-    uint32_t walk_count = 0, dclock_count = 0;
+    uint32_t walk_count = 0, dclock_count = 0, dclock_index = 0;
     uint32_t type_id = 0, flags = 0, valid = 0, state = 0;
     uint32_t slots[2] = {0}, getcts_addr = 0, count_addr = 0;
     uint32_t point_addr = 0, label_addr = 0, box_addr = 0, word = 0;
@@ -7906,6 +7962,8 @@ static int gi_inspect_dclock_readonly(EXP3_CTL_REQUEST *req) {
     const uint32_t box_modes[3] = {0u, 1u, 2u};
 
     req->gi_requested = 1u;
+    /* v85: g_in_label_kind selects the 0-based DCLOCK ordinal in list order. */
+    dclock_index = (uint32_t)req->g_in_label_kind;
     req->gi_label0[0] = '\0';
     req->gi_label1[0] = '\0';
     req->gi_text[0] = '\0';
@@ -7934,18 +7992,21 @@ static int gi_inspect_dclock_readonly(EXP3_CTL_REQUEST *req) {
         ++walk_count;
         if (vptr == isis + EXP3_ISIS_RVA_GENERATOR_VTABLE) {
             if (!read_target_u32(node - 0x10u + 0x3cu, &type_id) ||
-                type_id != EXP3_GENERATOR_TYPE_DCLOCK || dclock_count != 0u) {
-                set_note(req, "DCLOCK inspection requires exactly one DCLOCK generator; nothing called");
+                type_id != EXP3_GENERATOR_TYPE_DCLOCK) {
+                set_note(req, "DCLOCK inspection found an unsupported generator type; nothing called");
                 req->status = EXP3_STATUS_GI_INSPECT_MISMATCH;
                 return 0;
             }
-            obj = node - 0x10u;
+            if (dclock_count == dclock_index) {
+                obj = node - 0x10u;
+            }
             ++dclock_count;
         }
         node = next;
     }
-    if (dclock_count != 1u || req->object_count != walk_count + 1u || obj == 0u) {
-        set_note(req, "DCLOCK inspection did not find exactly one DCLOCK in the complete graph list; nothing called");
+    if (dclock_count == 0u || dclock_index >= dclock_count ||
+        req->object_count != walk_count + 1u || obj == 0u) {
+        set_note(req, "DCLOCK inspection could not find the requested DCLOCK ordinal in the complete graph list; nothing called");
         req->status = EXP3_STATUS_GI_INSPECT_MISMATCH;
         return 0;
     }
@@ -7956,11 +8017,11 @@ static int gi_inspect_dclock_readonly(EXP3_CTL_REQUEST *req) {
         !read_target_u32(obj + 0x1b4u, &valid) ||
         !read_target_u32(obj + 0x1b8u, &state) ||
         !read_target_cstr(obj + 0x48u, object_label, sizeof(object_label)) ||
-        strcmp(object_label, "CLK1") != 0 || valid != 1u ||
+        valid > 1u || (valid == 1u && strcmp(object_label, "CLK1") != 0) ||
         !read_target_u32(obj + 0x18cu, &slots[0]) ||
         !read_target_u32(obj + 0x198u, &slots[1]) ||
         !read_target_cstr(obj + 0xc4u, req->gi_text, sizeof(req->gi_text))) {
-        set_note(req, "DCLOCK inspection requires the verified CLK1/valid/type generator and readable stimulus text; nothing called");
+        set_note(req, "DCLOCK inspection requires a valid DCLOCK generator (unnamed valid=0 or verified CLK1/valid=1) and readable stimulus text; nothing called");
         req->status = EXP3_STATUS_GI_INSPECT_MISMATCH;
         return 0;
     }
@@ -8074,6 +8135,500 @@ static int gi_inspect_dclock_readonly(EXP3_CTL_REQUEST *req) {
         }
     }
     set_note(req, "read-only: native DCLOCK placement, two pin points, pin labels, three bounds modes and persisted stimulus text read; no write method called");
+    req->status = EXP3_STATUS_OK;
+    return 1;
+}
+
+/*
+ * v86: replace the persisted DCLOCK stimulus text for one ordinal.
+ * The text is an inline C string at obj+0xc4, before the verified pin slots
+ * at +0x18c/+0x198; the new text is bounded to 48 characters.  The command
+ * validates the settled schematic, the DCLOCK ordinal and the script shape
+ * {INIT=LOW}\n{START=0}\n{COUNT=-1}\n{CLOCK=<digits>[.<digits>]}\n, writes
+ * exactly that string, then verifies readback plus unchanged flags, label
+ * validity, state and both pin slots.  No other object field is written.
+ */
+static int gi_set_dclock_text_once(EXP3_CTL_REQUEST *req) {
+    uint32_t isis = 0, node = 0, next = 0, obj = 0, vptr = 0, type_id = 0;
+    uint32_t walk_count = 0, dclock_count = 0, dclock_index = 0;
+    uint32_t flags_before = 0, flags_after = 0, valid_before = 0, valid_after = 0;
+    uint32_t state_before = 0, state_after = 0;
+    uint32_t slot0_before = 0, slot1_before = 0, slot0_after = 0, slot1_after = 0;
+    char old_text[256], new_text[EXP3_G_VALUE_CHARS], after[256];
+    SIZE_T written = 0;
+    size_t len = 0, prefix_len = 0, i = 0;
+    int seen_dot = 0, digits = 0;
+    static const char prefix[] = "{INIT=LOW}\n{START=0}\n{COUNT=-1}\n{CLOCK=";
+
+    req->gs_requested = 1u;
+    memset(old_text, 0, sizeof(old_text));
+    memset(new_text, 0, sizeof(new_text));
+    memset(after, 0, sizeof(after));
+    copy_text(new_text, sizeof(new_text), req->g_in_value);
+    len = strlen(new_text);
+    prefix_len = strlen(prefix);
+    if (!inspect_placement_state(req)) {
+        /* A freshly created component can leave the autodraw pending pointer
+         * nonzero.  The text write only touches obj+0xc4 of a listed DCLOCK,
+         * so accept the identified schematic when only that pending bit is
+         * missing, exactly like the generic read-only inventory does. */
+        if (req->checks == (EXP3_INSPECT_EXPECTED_CHECKS & ~EXP3_INSPECT_PENDING_EMPTY)) {
+            req->status = EXP3_STATUS_OK;
+        } else {
+            set_note(req, "DCLOCK stimulus update: active schematic identification failed; nothing written");
+            req->status = EXP3_STATUS_GI_SET_MISMATCH;
+            return 0;
+        }
+    }
+    isis = req->isis_module;
+    if (req->object_count < 2u ||
+        len < prefix_len + 3u || len > 48u ||
+        strncmp(new_text, prefix, prefix_len) != 0 ||
+        new_text[len - 2u] != '}' || new_text[len - 1u] != '\n') {
+        set_note(req, "DCLOCK stimulus update requires a settled schematic and the full {INIT=LOW}{START=0}{COUNT=-1}{CLOCK=...} text; nothing written");
+        req->status = EXP3_STATUS_GI_SET_MISMATCH;
+        return 0;
+    }
+    for (i = prefix_len; i + 2u < len; ++i) {
+        char c = new_text[i];
+        if (c == '.') {
+            if (seen_dot) { digits = -1; break; }
+            seen_dot = 1;
+            continue;
+        }
+        if (c >= '0' && c <= '9') { digits++; continue; }
+        digits = -1;
+        break;
+    }
+    if (digits <= 0) {
+        set_note(req, "DCLOCK stimulus update requires a decimal CLOCK number without sign or exponent; nothing written");
+        req->status = EXP3_STATUS_GI_SET_MISMATCH;
+        return 0;
+    }
+    dclock_index = (uint32_t)req->g_in_label_kind;
+    if (!read_target_u32(req->object_list_head, &node)) {
+        set_note(req, "DCLOCK stimulus update: object list header unreadable; nothing written");
+        req->status = EXP3_STATUS_GI_SET_MISMATCH;
+        return 0;
+    }
+    while (node != 0u) {
+        if (walk_count >= EXP3_OBJECT_WALK_LIMIT || node < 0x10010u ||
+            (node & 3u) != 0u || node == req->object_list_head ||
+            !read_target_u32(node, &next) || !read_target_u32(node - 0x10u, &vptr)) {
+            set_note(req, "DCLOCK stimulus update found an invalid graph list walk; nothing written");
+            req->status = EXP3_STATUS_GI_SET_MISMATCH;
+            return 0;
+        }
+        ++walk_count;
+        if (vptr == isis + EXP3_ISIS_RVA_GENERATOR_VTABLE) {
+            if (!read_target_u32(node - 0x10u + 0x3cu, &type_id) ||
+                type_id != EXP3_GENERATOR_TYPE_DCLOCK) {
+                set_note(req, "DCLOCK stimulus update found an unsupported generator type; nothing written");
+                req->status = EXP3_STATUS_GI_SET_MISMATCH;
+                return 0;
+            }
+            if (dclock_count == dclock_index) { obj = node - 0x10u; }
+            ++dclock_count;
+        }
+        node = next;
+    }
+    if (obj == 0u || dclock_count == 0u || dclock_index >= dclock_count ||
+        req->object_count != walk_count + 1u) {
+        set_note(req, "DCLOCK stimulus update could not find the requested DCLOCK ordinal in the complete graph list; nothing written");
+        req->status = EXP3_STATUS_GI_SET_MISMATCH;
+        return 0;
+    }
+    if (!read_target_u32(obj, &vptr) ||
+        vptr != isis + EXP3_ISIS_RVA_GENERATOR_VTABLE ||
+        !read_target_u32(obj + 0x3cu, &type_id) || type_id != EXP3_GENERATOR_TYPE_DCLOCK ||
+        !read_target_u32(obj + 0x28u, &flags_before) ||
+        !read_target_u32(obj + 0x1b4u, &valid_before) ||
+        !read_target_u32(obj + 0x1b8u, &state_before) ||
+        !read_target_u32(obj + 0x18cu, &slot0_before) ||
+        !read_target_u32(obj + 0x198u, &slot1_before) ||
+        !read_target_cstr(obj + 0xc4u, old_text, sizeof(old_text))) {
+        set_note(req, "DCLOCK stimulus update: DCLOCK object guard unreadable; nothing written");
+        req->status = EXP3_STATUS_GI_SET_MISMATCH;
+        return 0;
+    }
+    if (valid_before > 1u || strlen(old_text) < prefix_len + 3u ||
+        strncmp(old_text, prefix, prefix_len) != 0) {
+        set_note(req, "DCLOCK stimulus update: existing stimulus text does not have the expected {CLOCK=...} script form; nothing written");
+        req->status = EXP3_STATUS_GI_SET_MISMATCH;
+        return 0;
+    }
+    req->gs_object = obj;
+    req->gs_flags_before = flags_before;
+    req->gs_valid_before = valid_before;
+    req->gs_state_before = state_before;
+    req->gs_len = (uint32_t)len;
+    copy_text(req->gs_text_before, sizeof(req->gs_text_before), old_text);
+    if (strcmp(old_text, new_text) == 0) {
+        copy_text(req->gs_text_after, sizeof(req->gs_text_after), old_text);
+        req->gs_flags_after = flags_before;
+        req->gs_valid_after = valid_before;
+        req->gs_state_after = state_before;
+        req->gs_guard_ok = 1u;
+        set_note(req, "DCLOCK stimulus text already equals the requested text; nothing written");
+        req->status = EXP3_STATUS_OK;
+        return 1;
+    }
+    if (!WriteProcessMemory(GetCurrentProcess(), (LPVOID)(uintptr_t)(obj + 0xc4u),
+                            new_text, (SIZE_T)(len + 1u), &written) ||
+        written != (SIZE_T)(len + 1u)) {
+        set_note(req, "DCLOCK stimulus update: text write failed; stop, do not retry blindly");
+        req->status = EXP3_STATUS_GI_SET_MISMATCH;
+        return 0;
+    }
+    req->gs_called = 1u;
+    if (!read_target_cstr(obj + 0xc4u, after, sizeof(after)) ||
+        !read_target_u32(obj + 0x28u, &flags_after) ||
+        !read_target_u32(obj + 0x1b4u, &valid_after) ||
+        !read_target_u32(obj + 0x1b8u, &state_after) ||
+        !read_target_u32(obj + 0x18cu, &slot0_after) ||
+        !read_target_u32(obj + 0x198u, &slot1_after)) {
+        set_note(req, "DCLOCK stimulus update: readback failed after the write; stop, do not retry blindly");
+        req->status = EXP3_STATUS_GI_SET_MISMATCH;
+        return 0;
+    }
+    req->gs_flags_after = flags_after;
+    req->gs_valid_after = valid_after;
+    req->gs_state_after = state_after;
+    copy_text(req->gs_text_after, sizeof(req->gs_text_after), after);
+    if (strcmp(after, new_text) != 0 || flags_after != flags_before ||
+        valid_after != valid_before || state_after != state_before ||
+        slot0_after != slot0_before || slot1_after != slot1_before) {
+        set_note(req, "DCLOCK stimulus update: readback differs from the requested text or adjacent object fields changed; stop");
+        req->status = EXP3_STATUS_GI_SET_MISMATCH;
+        return 0;
+    }
+    req->gs_guard_ok = 1u;
+    (void)InvalidateRect((HWND)(uintptr_t)req->hwnd, (const RECT *)0, TRUE);
+    set_note(req, "one direct write replaced the DCLOCK stimulus text and verified readback with unchanged flags/valid/state/pin slots; not saved");
+    req->status = EXP3_STATUS_OK;
+    return 1;
+}
+
+typedef void (__attribute__((thiscall)) *EXP3_DLIST_REMOVE_FN)(void *list, uint32_t node);
+
+/*
+ * v86: resolve LXLCORE's DLIST_BASE::remove(DLINK_BASE*) export and verify
+ * its module offset and prologue before any unlink.  The simple overload
+ * unlinks one embedded node (object+0x10) from list header {first,last}.
+ */
+static int lxlcore_remove_fn(EXP3_DLIST_REMOVE_FN *out) {
+    HMODULE module = GetModuleHandleA("LXLCORE.dll");
+    FARPROC proc = 0;
+    uint32_t word = 0;
+    if (module == 0 || out == 0) { return 0; }
+    proc = GetProcAddress(module, "?remove@DLIST_BASE@@QAEXPAVDLINK_BASE@@@Z");
+    if (proc == 0) { return 0; }
+    if ((uint32_t)(uintptr_t)proc != (uint32_t)(uintptr_t)module + 0x20870u) { return 0; }
+    if (!read_target_u32((uint32_t)(uintptr_t)proc, &word) || word != 0x0424548bu) { return 0; }
+    *out = (EXP3_DLIST_REMOVE_FN)(uintptr_t)proc;
+    return 1;
+}
+
+static int gr_walk_object_list(
+    EXP3_CTL_REQUEST *req, uint32_t target, uint32_t *count_out,
+    int *found_out, uint32_t *vtable_out) {
+    uint32_t node = 0, next = 0, vptr = 0, count = 0;
+    int found = 0;
+    uint32_t found_vptr = 0;
+    if (!read_target_u32(req->object_list_head, &node)) { return 0; }
+    while (node != 0u) {
+        if (count >= EXP3_OBJECT_WALK_LIMIT || node < 0x10010u || (node & 3u) != 0u ||
+            node == req->object_list_head || !read_target_u32(node, &next) ||
+            !read_target_u32(node - 0x10u, &vptr)) {
+            return 0;
+        }
+        ++count;
+        if (target != 0u && node - 0x10u == target) {
+            found = 1;
+            found_vptr = vptr;
+        }
+        node = next;
+    }
+    *count_out = count;
+    *found_out = found;
+    *vtable_out = found_vptr;
+    return 1;
+}
+
+static int gr_is_pin_object_vtable(EXP3_CTL_REQUEST *req, uint32_t vptr) {
+    uint32_t isis = req->isis_module;
+    return vptr == isis + EXP3_ISIS_RVA_COMPONENT_VTABLE ||
+           vptr == isis + EXP3_ISIS_RVA_ACTIVE_VTABLE ||
+           vptr == isis + EXP3_ISIS_RVA_TERMINAL_VTABLE ||
+           vptr == isis + EXP3_ISIS_RVA_GENERATOR_VTABLE;
+}
+
+/*
+ * v86: remove one unwired object from the main object list, or one direct
+ * pin-to-pin WIRE from the wire list.
+ *  - kind 0 (object): COMPONENT/ACTIVE/TERMINAL/unwired DCLOCK only; refuses
+ *    DOT, unknown classes and any object still named as a wire owner.
+ *    COMPONENT/ACTIVE additionally require every native pin link == 0.
+ *  - kind 1 (wire): refuses any end whose owner is a DOT junction or unknown
+ *    class; verifies both endpoint link fields point to this WIRE, clears
+ *    them to 0, then unlinks the WIRE node.
+ * Uses the installed LXLCORE DLIST remove; no object memory is freed or
+ * overwritten (other than the two cleared pin-slot link words for a wire).
+ */
+static int g_remove_once(EXP3_CTL_REQUEST *req) {
+    EXP3_DLIST_REMOVE_FN remove_fn = 0;
+    uint32_t isis = 0, kind = 0, target = 0, vptr = 0, type_id = 0;
+    uint32_t obj_count_before = 0, obj_count_after = 0, obj_vtable = 0;
+    int obj_found = 0, obj_after_found = 0;
+    uint32_t obj_after_count = 0, obj_after_vtable = 0;
+    uint32_t wires[EXP3_G_MAX_WIRES];
+    uint32_t wire_count_before = 0, wire_first = 0, wire_last = 0;
+    uint32_t wire_count_after = 0, wire_after_first = 0, wire_after_last = 0;
+    uint32_t target_index = 0xffffffffu, i = 0;
+    uint32_t header = 0, wire_header = 0, link_cleared = 0;
+
+    req->gr_requested = 1u;
+    kind = req->gr_in_kind;
+    target = req->gr_in_target;
+    req->gr_kind = kind;
+    req->gr_target = target;
+    if (!inspect_placement_state(req)) {
+        if (req->checks == (EXP3_INSPECT_EXPECTED_CHECKS & ~EXP3_INSPECT_PENDING_EMPTY)) {
+            req->status = EXP3_STATUS_OK;
+        } else {
+            set_note(req, "remove: active schematic identification failed; nothing removed");
+            req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+            return 0;
+        }
+    }
+    isis = req->isis_module;
+    if (target == 0u || (kind != 0u && kind != 1u)) {
+        set_note(req, "remove requires a settled schematic, kind 0/1 and a nonzero native target; nothing removed");
+        req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+        return 0;
+    }
+    if (kind == 0u && req->pending_component == target) {
+        set_note(req, "remove: target is the current pending autodraw object; save and reopen (or settle) before removing it; nothing removed");
+        req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+        return 0;
+    }
+    if (!lxlcore_remove_fn(&remove_fn)) {
+        set_note(req, "remove: LXLCORE DLIST_BASE::remove export/module offset/prologue differs; nothing removed");
+        req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+        return 0;
+    }
+    if (!gr_walk_object_list(req, target, &obj_count_before, &obj_found, &obj_vtable) ||
+        !collect_wire_list(req, wires, EXP3_G_MAX_WIRES, &wire_count_before, &wire_first, &wire_last)) {
+        set_note(req, "remove: schematic object or wire list unreadable; nothing removed");
+        req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+        return 0;
+    }
+    req->gr_object_count_before = obj_count_before;
+    req->gr_wire_count_before = wire_count_before;
+
+    if (kind == 0u) {
+        uint32_t node = 0;
+        if (!obj_found) {
+            set_note(req, "remove: target object is not present in the main object list; nothing removed");
+            req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+            return 0;
+        }
+        if (obj_vtable == isis + EXP3_ISIS_RVA_GENERATOR_VTABLE) {
+            if (!read_target_u32(target + 0x3cu, &type_id) ||
+                type_id != EXP3_GENERATOR_TYPE_DCLOCK) {
+                set_note(req, "remove: generator target is not the verified DCLOCK type; nothing removed");
+                req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+                return 0;
+            }
+            if (!read_target_u32(target + 0x18cu, &link_cleared) ||
+                !read_target_u32(target + 0x198u, &type_id) ||
+                link_cleared != 0u || type_id != 0u) {
+                set_note(req, "remove: DCLOCK target is not unwired (pin slots not both zero); nothing removed");
+                req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+                return 0;
+            }
+        } else if (!gr_is_pin_object_vtable(req, obj_vtable) ||
+                   obj_vtable == isis + EXP3_ISIS_RVA_GENERATOR_VTABLE) {
+            set_note(req, "remove: object class is not COMPONENT/ACTIVE/TERMINAL/DCLOCK (DOT and unknown classes are refused); nothing removed");
+            req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+            return 0;
+        }
+        for (i = 0; i < wire_count_before; ++i) {
+            uint32_t o1 = 0, o2 = 0;
+            if (!read_target_u32(wires[i] + EXP3_WIRE_OWNER1_OFFSET, &o1) ||
+                !read_target_u32(wires[i] + EXP3_WIRE_OWNER2_OFFSET, &o2)) {
+                set_note(req, "remove: wire owner unreadable; nothing removed");
+                req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+                return 0;
+            }
+            if (o1 == target || o2 == target) {
+                set_note(req, "remove: target object still owns or receives a native WIRE; remove the wire first; nothing removed");
+                req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+                return 0;
+            }
+        }
+        if (obj_vtable == isis + EXP3_ISIS_RVA_COMPONENT_VTABLE ||
+            obj_vtable == isis + EXP3_ISIS_RVA_ACTIVE_VTABLE) {
+            uint32_t ci = 0, ki = 0;
+            int matched = 0;
+            if (!g_read_all(req)) {
+                set_note(req, "remove: component pin-link readback failed; nothing removed");
+                req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+                return 0;
+            }
+            for (ci = 0; ci < req->g_count; ++ci) {
+                if (req->g_object[ci] != target) { continue; }
+                matched = 1;
+                for (ki = 0; ki < req->g_pin_count[ci]; ++ki) {
+                    if (req->g_pin_link[ci][ki] != 0u) {
+                        set_note(req, "remove: component has a nonzero native pin link; nothing removed");
+                        req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+                        return 0;
+                    }
+                }
+            }
+            if (!matched) {
+                set_note(req, "remove: component target not found in the full native component read; nothing removed");
+                req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+                return 0;
+            }
+        }
+        header = req->object_list_head;
+        node = target + 0x10u;
+        req->gr_called = 1u;
+        remove_fn((void *)(uintptr_t)header, node);
+        if (!gr_walk_object_list(req, target, &obj_count_after, &obj_after_found, &obj_after_vtable) ||
+            !collect_wire_list(req, wires, EXP3_G_MAX_WIRES, &wire_count_after, &wire_after_first, &wire_after_last)) {
+            set_note(req, "remove: list readback failed after DLIST remove; stop, do not retry blindly");
+            req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+            return 0;
+        }
+        req->gr_object_count_after = obj_count_after;
+        req->gr_wire_count_after = wire_count_after;
+        req->gr_still_listed = obj_after_found ? 1u : 0u;
+        if (obj_after_found || obj_count_after + 1u != obj_count_before ||
+            wire_count_after != wire_count_before) {
+            set_note(req, "remove: object is still listed or counts changed unexpectedly after DLIST remove; stop");
+            req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+            return 0;
+        }
+        req->gr_guard_ok = 1u;
+        (void)InvalidateRect((HWND)(uintptr_t)req->hwnd, (const RECT *)0, TRUE);
+            set_note(req, "one LXLCORE DLIST_BASE::remove unlinked the unwired object; object count -1, wire count unchanged; not saved");
+        req->status = EXP3_STATUS_OK;
+        return 1;
+    }
+
+    /* kind == 1: direct WIRE removal. */
+    for (i = 0; i < wire_count_before; ++i) {
+        if (wires[i] == target) { target_index = i; }
+    }
+    if (target_index == 0xffffffffu) {
+        set_note(req, "remove: target wire is not present in the native wire list; nothing removed");
+        req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+        return 0;
+    }
+    if (!read_target_u32(target, &vptr) || vptr != isis + EXP3_ISIS_RVA_WIRE_VTABLE) {
+        set_note(req, "remove: target is not a verified native WIRE object; nothing removed");
+        req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+        return 0;
+    }
+    {
+        uint32_t owners[2] = {0, 0}, refs[2] = {0, 0};
+        uint32_t off_owner[2] = {EXP3_WIRE_OWNER1_OFFSET, EXP3_WIRE_OWNER2_OFFSET};
+        uint32_t off_ref[2] = {EXP3_WIRE_REF1_OFFSET, EXP3_WIRE_REF2_OFFSET};
+        uint32_t e = 0;
+        for (e = 0; e < 2u; ++e) {
+            uint32_t ovptr = 0, link_value = 0;
+            if (!read_target_u32(target + off_owner[e], &owners[e]) ||
+                !read_target_u32(target + off_ref[e], &refs[e])) {
+                set_note(req, "remove: wire endpoint fields unreadable; nothing removed");
+                req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+                return 0;
+            }
+            if (owners[e] == 0u) {
+                if (refs[e] != 0u) {
+                    set_note(req, "remove: free wire end has an unexpected link address; nothing removed");
+                    req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+                    return 0;
+                }
+                continue;
+            }
+            if (refs[e] == 0u ||
+                !read_target_u32(owners[e], &ovptr) ||
+                !gr_is_pin_object_vtable(req, ovptr)) {
+                set_note(req, "remove: wire endpoint owner is a DOT junction or unknown class; only direct pin-to-pin wires can be removed; nothing removed");
+                req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+                return 0;
+            }
+            if (ovptr == isis + EXP3_ISIS_RVA_GENERATOR_VTABLE &&
+                (!read_target_u32(owners[e] + 0x3cu, &type_id) ||
+                 type_id != EXP3_GENERATOR_TYPE_DCLOCK)) {
+                set_note(req, "remove: wire endpoint generator is not the verified DCLOCK type; nothing removed");
+                req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+                return 0;
+            }
+            if (!read_target_u32(refs[e], &link_value) || link_value != target) {
+                set_note(req, "remove: endpoint link field does not point to this WIRE; nothing removed");
+                req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+                return 0;
+            }
+        }
+        req->gr_called = 1u;
+        for (e = 0; e < 2u; ++e) {
+            uint32_t zero = 0, after_link = 1;
+            SIZE_T written = 0;
+            if (refs[e] == 0u) { continue; }
+            if (!WriteProcessMemory(GetCurrentProcess(), (LPVOID)(uintptr_t)refs[e],
+                                    &zero, sizeof(zero), &written) ||
+                written != sizeof(zero) ||
+                !read_target_u32(refs[e], &after_link) || after_link != 0u) {
+                set_note(req, "remove: wire endpoint link could not be cleared; stop, do not retry blindly");
+                req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+                return 0;
+            }
+            ++link_cleared;
+        }
+    }
+    req->gr_links_cleared = link_cleared;
+    if (!read_target_u32(isis + EXP3_ISIS_WIRE_LIST_GLOBAL, &wire_header) || wire_header == 0u) {
+        set_note(req, "remove: wire list header unreadable after clearing links; stop, do not retry blindly");
+        req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+        return 0;
+    }
+    remove_fn((void *)(uintptr_t)wire_header, target + 0x10u);
+    if (!collect_wire_list(req, wires, EXP3_G_MAX_WIRES, &wire_count_after, &wire_after_first, &wire_after_last)) {
+        set_note(req, "remove: wire list readback failed after DLIST remove; stop, do not retry blindly");
+        req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+        return 0;
+    }
+    req->gr_wire_count_after = wire_count_after;
+    for (i = 0; i < wire_count_after; ++i) {
+        if (wires[i] == target) {
+            set_note(req, "remove: wire is still listed after DLIST remove; stop");
+            req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+            return 0;
+        }
+    }
+    {
+        int dummy_found = 0;
+        uint32_t dummy_vptr = 0;
+        if (!gr_walk_object_list(req, target, &obj_after_count, &dummy_found, &dummy_vptr)) {
+            set_note(req, "remove: object list unreadable after wire removal; stop");
+            req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+            return 0;
+        }
+    }
+    if (wire_count_after + 1u != wire_count_before || obj_after_count != obj_count_before) {
+        set_note(req, "remove: wire list count did not drop by exactly one or object count changed; stop");
+        req->status = EXP3_STATUS_G_REMOVE_MISMATCH;
+        return 0;
+    }
+    req->gr_object_count_after = obj_after_count;
+    req->gr_still_listed = 0u;
+    req->gr_guard_ok = 1u;
+    (void)InvalidateRect((HWND)(uintptr_t)req->hwnd, (const RECT *)0, TRUE);
+    set_note(req, "one direct pin-to-pin WIRE: both endpoint links cleared, LXLCORE DLIST remove unlinked it; wire count -1, object count unchanged; not saved");
     req->status = EXP3_STATUS_OK;
     return 1;
 }
@@ -8198,6 +8753,10 @@ static void execute_request(EXP3_CTL_REQUEST *req) {
         gp_property_tool_once(req);
     } else if (req->command == EXP3_CMD_GI_INSPECT_DCLOCK_READONLY) {
         gi_inspect_dclock_readonly(req);
+    } else if (req->command == EXP3_CMD_GI_SET_DCLOCK_TEXT_ONCE) {
+        gi_set_dclock_text_once(req);
+    } else if (req->command == EXP3_CMD_G_REMOVE_ONCE) {
+        g_remove_once(req);
     } else {
         set_note(req, "unknown command");
         req->status = EXP3_STATUS_UNKNOWN_COMMAND;

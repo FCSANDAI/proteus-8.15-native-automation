@@ -1,7 +1,7 @@
 """Class-dispatched native wiring behind the unified ``SchematicTool``.
 
 It is seeded from the proven ``lab3wire`` implementation and uses the pinned
-v84 backend.  ``connect(src, dst, net)`` routes between two free classified
+v86 backend.  ``connect(src, dst, net)`` routes between two free classified
 pins and ``attach(net, dst)`` adds an automatic mid-wire T.  Both plan on the
 read-only orthogonal router first and then make exactly one guarded native
 draw.
@@ -289,20 +289,22 @@ class CircuitSession(parts.SchematicSession):
             # for the open switch, the sweep of its arm beyond the top pin.
             # If a real pin lies just inside a box edge, pull that edge to the
             # pin so the normal narrow pin-entry strip can open there.  This
-            # only affects a boundary when the pin is within 150000 raw of it;
+            # only affects a boundary when the pin is within 300000 raw of it
+            # (74LS73/74LS74-style symbols can put an output pin ~0.94 grid
+            # inside the painted pin-number/range box; 150000 was too tight);
             # otherwise the whole ink envelope remains a hard obstacle.
             e0, e1, e2, e3 = envelope
             for pin in node.pins:
                 px, py = pin.point
                 if e0 < px < e2:
-                    if px - e0 <= 150000:
+                    if px - e0 <= 300000:
                         e0 = px
-                    if e2 - px <= 150000:
+                    if e2 - px <= 300000:
                         e2 = px
                 if e1 < py < e3:
-                    if py - e1 <= 150000:
+                    if py - e1 <= 300000:
                         e1 = py
-                    if e3 - py <= 150000:
+                    if e3 - py <= 300000:
                         e3 = py
             envelope = (e0, e1, e2, e3)
             touches_x = any(pin.point[0] in (envelope[0], envelope[2]) for pin in node.pins)
@@ -437,13 +439,20 @@ class CircuitSession(parts.SchematicSession):
             new = new_by_id.get(object_id)
             if new is None:
                 continue
+            # A TERMINAL's native bounds getter follows its attached wire tree:
+            # after a branch is T-ed into the terminal's net the reported box
+            # can grow or shrink while label, CTS, pin point and flags stay
+            # fixed.  Treat that derived box as attachment evidence, not as a
+            # changed symbol; every other field is still compared exactly.
+            old_box = None if old.kind == model.KIND_TERMINAL else old.box
+            new_box = None if new.kind == model.KIND_TERMINAL else new.box
             old_shape = (
-                old.kind, old.name, old.device, old.value, old.cts, old.box,
+                old.kind, old.name, old.device, old.value, old.cts, old_box,
                 old.flags, old.type_id,
                 tuple((pin.label, pin.point) for pin in old.pins),
             )
             new_shape = (
-                new.kind, new.name, new.device, new.value, new.cts, new.box,
+                new.kind, new.name, new.device, new.value, new.cts, new_box,
                 new.flags, new.type_id,
                 tuple((pin.label, pin.point) for pin in new.pins),
             )
@@ -997,25 +1006,64 @@ class CircuitSession(parts.SchematicSession):
                     phase="verification",
                 )
         else:
-            raise parts.NativeToolError(
-                "ledger wire has no end identity to split", phase="verification"
-            )
+            # A wire that runs between two internal T anchors has no external
+            # pin end to carry.  Splitting it keeps the old anchors: the left
+            # piece starts at the old source, the right piece ends at the old
+            # destination, and neither piece gains an external end identity.
+            left_source = old.get("source")
+            right_destination = old.get("destination")
+            left_ends = []
+            right_ends = []
+        # Native T replaces the selected WIRE with three pieces (or reuses
+        # the old pointer for one of them).  Record each piece's native
+        # pointer so a later split of an internal-anchor segment can admit
+        # the legitimately rewritten old WIRE pointer.
+        remaining_added = list(topology["added_wires"])
+
+        def _piece_pointer(route_points: list[list[int]]) -> int | None:
+            start = (int(route_points[0][0]), int(route_points[0][1]))
+            end = (int(route_points[-1][0]), int(route_points[-1][1]))
+            for index, wire in enumerate(remaining_added):
+                if {tuple(wire.start), tuple(wire.end)} == {start, end}:
+                    return int(remaining_added.pop(index).pointer)
+            return None
+
+        left_pointer = _piece_pointer(left)
+        right_pointer = _piece_pointer(right)
+        branch_pointer = _piece_pointer(route)
+        old_pointer = int(old["native_pointer"]) if old.get("native_pointer") else None
+        if old_pointer is not None and not topology["removed_wires"]:
+            missing = [
+                name for name, value in (
+                    ("left", left_pointer), ("right", right_pointer),
+                    ("branch", branch_pointer),
+                ) if value is None
+            ]
+            if missing == ["left"]:
+                left_pointer = old_pointer
+            elif missing == ["right"]:
+                right_pointer = old_pointer
+            elif missing == ["branch"]:
+                branch_pointer = old_pointer
         left_record = {
             "id": ids[0], "net": net, "source": left_source,
             "destination": anchor_text, "ends": left_ends,
             "route": [list(p) for p in left],
             "receipt": receipt.name, "split_of": old.get("id"),
+            **({"native_pointer": left_pointer} if left_pointer is not None else {}),
         }
         right_record = {
             "id": ids[1], "net": net, "source": anchor_text,
             "destination": right_destination, "ends": right_ends,
             "route": [list(p) for p in right],
             "receipt": receipt.name, "split_of": old.get("id"),
+            **({"native_pointer": right_pointer} if right_pointer is not None else {}),
         }
         branch_record = {
             "id": ids[2], "net": net, "source": anchor_text,
             "destination": dst, "ends": [dst], "route": route,
             "receipt": receipt.name, "branch_of": old.get("id"),
+            **({"native_pointer": branch_pointer} if branch_pointer is not None else {}),
         }
         self.state["wires"][wire_index:wire_index + 1] = [
             left_record, right_record, branch_record,
@@ -1062,8 +1110,11 @@ class CircuitSession(parts.SchematicSession):
             if node.cts is None or node.box is None or len(node.pins) != 1:
                 problems.append(f"terminal {saved['label']} lacks its class-specific pin/range")
                 continue
-            if node.pins[0].point != tuple(saved["pin"]) or node.box != tuple(saved["box"]):
-                problems.append(f"terminal {saved['label']} geometry differs from native")
+            if node.pins[0].point != tuple(saved["pin"]):
+                problems.append(f"terminal {saved['label']} pin point differs from native")
+            # The terminal's native box follows its attached wire tree and
+            # legitimately changes while branches are added; the anchored
+            # pin point above is the stable geometry identity.
             saved["box"] = list(node.box)
             saved["pin"] = list(node.pins[0].point)
             saved["cts"] = list(node.cts)
@@ -1074,35 +1125,40 @@ class CircuitSession(parts.SchematicSession):
                 problems.append(
                     "DCLOCK ledger needs a fresh command-81 read after reopen; current pin slot is cached"
                 )
-            elif len(clock_nodes) != 1:
-                problems.append("DCLOCK ledger has a clock stub but classified inventory has no unique DCLOCK")
             else:
-                clock = clock_nodes[0]
-                if tuple(pin.label for pin in clock.pins) != (model.DCLOCK_P0,):
-                    problems.append("classified DCLOCK is not limited to its verified P0")
-                link = clock.pins[0].link or 0
-                owned = [
-                    wire for wire in inventory.wires
-                    if clock.object_id in {wire.owner1, wire.owner2}
-                ]
-                if link == 0 or len(owned) != 1 or owned[0].pointer != link:
-                    problems.append("fresh DCLOCK P0 slot is not exactly one clock-side native WIRE")
-                elif owned[0].start != clock.pins[0].point or owned[0].end != clock.pins[0].point:
-                    problems.append("fresh DCLOCK clock-side WIRE is not the zero-length stub at P0")
-                else:
-                    stubs[0]["native_pointer"] = link
-                    dot_id = (
-                        owned[0].owner1 if owned[0].owner2 == clock.object_id else owned[0].owner2
-                    )
-                    matching_dots = [
-                        saved for saved in self.state["dots"]
-                        if saved.get("kind") == "dclock_junction"
-                        and saved.get("point") == list(clock.pins[0].point)
+                for saved_stub in stubs:
+                    clock_name = str(saved_stub.get("source", "")).split(":", 1)[0]
+                    clock = next((node for node in clock_nodes if node.name == clock_name), None)
+                    if clock is None:
+                        problems.append(
+                            f"DCLOCK ledger stub {saved_stub.get('id')} refers to missing DCLOCK {clock_name!r}"
+                        )
+                        continue
+                    if tuple(pin.label for pin in clock.pins) != (model.DCLOCK_P0,):
+                        problems.append("classified DCLOCK is not limited to its verified P0")
+                    link = clock.pins[0].link or 0
+                    owned = [
+                        wire for wire in inventory.wires
+                        if clock.object_id in {wire.owner1, wire.owner2}
                     ]
-                    if len(matching_dots) != 1:
-                        problems.append("DCLOCK ledger does not have one named junction at P0")
+                    if link == 0 or len(owned) != 1 or owned[0].pointer != link:
+                        problems.append("fresh DCLOCK P0 slot is not exactly one clock-side native WIRE")
+                    elif owned[0].start != clock.pins[0].point or owned[0].end != clock.pins[0].point:
+                        problems.append("fresh DCLOCK clock-side WIRE is not the zero-length stub at P0")
                     else:
-                        matching_dots[0]["native_object_id"] = dot_id
+                        saved_stub["native_pointer"] = link
+                        dot_id = (
+                            owned[0].owner1 if owned[0].owner2 == clock.object_id else owned[0].owner2
+                        )
+                        matching_dots = [
+                            saved for saved in self.state["dots"]
+                            if saved.get("kind") == "dclock_junction"
+                            and saved.get("point") == list(clock.pins[0].point)
+                        ]
+                        if len(matching_dots) != 1:
+                            problems.append("DCLOCK ledger does not have one named junction at P0")
+                        else:
+                            matching_dots[0]["native_object_id"] = dot_id
         if problems:
             raise parts.NativeToolError(
                 "wiring ledger verification failed: " + "; ".join(problems),

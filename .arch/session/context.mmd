@@ -2,7 +2,7 @@ flowchart TB
   classDef domain fill:#e8f1ff,stroke:#4a78b5,color:#10243a
 
   subgraph SessionDomain["工程会话域"]
-    Sources["工程来源<br/>空白基线 / 命名时钟基线 / 已保存件"]
+    Sources["工程来源<br/>空白基线 / 已保存件（命名时钟基线仅兼容）"]
     CopyGate["受检副本<br/>基线哈希、全新目录、副本一致"]
     Owned["自有工程<br/>PDS 进程所有权、日志与关闭"]
     Command["原生会话<br/>受检命令、原始结果、回执"]

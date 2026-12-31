@@ -4,7 +4,7 @@ flowchart TB
   Session["原生会话"] -->|原始读回| Classify["分类分派<br/>对象类别与清单归属"]
   Classify -->|COMPONENT / ACTIVE| CompReader["元件读取器<br/>器件、引脚、几何、链接与 WIRE 列表"]
   Classify -->|TERMINAL| TermReader["端子清单读取<br/>类型、几何、完整计数"]
-  Classify -->|GENERATOR| DClockReader["时钟专用读取<br/>已验证命名夹具与唯一 P0"]
+  Classify -->|GENERATOR| DClockReader["时钟专用读取<br/>按序号读未命名/命名对象 · 只暴露 P0"]
   CompReader -->|WIRE 列表| Inventory["规范清单<br/>对象、引脚、导线、计数、回执"]:::domain
   TermReader -->|非元件计数| Dot["结点推导<br/>由 WIRE 归属扣除已知对象"]
   Dot --> Inventory

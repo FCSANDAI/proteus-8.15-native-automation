@@ -40,6 +40,23 @@ DCLOCK_TYPE_ID = 187
 DCLOCK_NAME = "CLK1"
 DCLOCK_P0 = "P0"
 DCLOCK_STIMULUS = "{INIT=LOW}\n{START=0}\n{COUNT=-1}\n{CLOCK=1.0}\n"
+DCLOCK_SCRIPT_PREFIX = "{INIT=LOW}\n{START=0}\n{COUNT=-1}\n{CLOCK="
+
+
+def _valid_dclock_script(text: Any) -> bool:
+    """Accept the verified CLOCK script layout with any positive decimal value."""
+    if (not isinstance(text, str) or not text.startswith(DCLOCK_SCRIPT_PREFIX)
+            or not text.endswith("}\n")):
+        return False
+    number = text[len(DCLOCK_SCRIPT_PREFIX):-2]
+    if not number or number.count(".") > 1:
+        return False
+    if not number.replace(".", "").isdigit():
+        return False
+    try:
+        return float(number) > 0.0
+    except ValueError:
+        return False
 DCLOCK_BOX_WITH_TEXT = (-1008714, -10160, 492760, 498475)
 DCLOCK_BOX_SYMBOL = (-391160, -10160, 492760, 391160)
 DCLOCK_BOX_MODE2 = (0, 0, 0, 0)
@@ -83,6 +100,7 @@ class DClockFacts:
     stimulus: str
     receipt: str
     from_cache: bool = False
+    ordinal: int = 0
 
 
 @dataclass(frozen=True)
@@ -248,7 +266,7 @@ def resolve_endpoint(inventory: SchematicInventory, endpoint: str) -> ResolvedEn
     return ResolvedEndpoint(node=node, pin=pin, point=pin.point)
 
 
-def _dclock_facts(raw: dict[str, Any], receipt: str) -> DClockFacts:
+def _dclock_facts(raw: dict[str, Any], receipt: str, *, ordinal: int = 0) -> DClockFacts:
     problems: list[str] = []
     if raw.get("status") != 0 or raw.get("command") != flow._ctl.CMD_GI_INSPECT_DCLOCK_READONLY:
         problems.append(f"status={raw.get('status_name')} command={raw.get('command')} note={raw.get('note')!r}")
@@ -256,7 +274,7 @@ def _dclock_facts(raw: dict[str, Any], receipt: str) -> DClockFacts:
         problems.append(f"PDS not active: {raw.get('process_after')!r}")
     wanted = {
         "gi_requested": 1, "gi_guard_ok": 1, "gi_vtable_rva": GENERATOR_VTABLE_RVA,
-        "gi_type_id": DCLOCK_TYPE_ID, "gi_valid": 1, "gi_pin_count": 2,
+        "gi_type_id": DCLOCK_TYPE_ID, "gi_pin_count": 2,
     }
     for key, expected in wanted.items():
         got = raw.get(key)
@@ -267,22 +285,46 @@ def _dclock_facts(raw: dict[str, Any], receipt: str) -> DClockFacts:
                 pass
         if got != expected:
             problems.append(f"{key}={got!r}, expected {expected!r}")
+    valid = raw.get("gi_valid")
+    if valid not in (0, 1):
+        problems.append(f"gi_valid={valid!r}, expected 0 (unnamed) or 1 (named)")
     if not isinstance(raw.get("gi_object"), int) or raw.get("gi_object", 0) <= 0:
         problems.append("DCLOCK object ID is invalid")
     cts = (_s32(raw.get("gi_cts_x")), _s32(raw.get("gi_cts_y")), _s32(raw.get("gi_cts_z")))
-    if cts != (0, 0, 0):
-        problems.append(f"DCLOCK CTS={cts}, expected (0,0,0)")
+    if cts[2] != 0:
+        problems.append(f"DCLOCK rotation CTS z={cts[2]}, expected 0")
     points = (
         (_s32(raw.get("gi_point0_x")), _s32(raw.get("gi_point0_y"))),
         (_s32(raw.get("gi_point1_x")), _s32(raw.get("gi_point1_y"))),
     )
-    if points != ((0, 0), (0, 0)):
-        problems.append(f"DCLOCK generic points={points}")
+    if points != ((cts[0], cts[1]), (cts[0], cts[1])):
+        problems.append(
+            f"DCLOCK generic pin points={points}, expected both at its CTS {(cts[0], cts[1])}"
+        )
     boxes = tuple(tuple(_int(v) for v in raw.get(key, [])) for key in ("gi_box0", "gi_box1", "gi_box2"))
-    if boxes != (DCLOCK_BOX_WITH_TEXT, DCLOCK_BOX_SYMBOL, DCLOCK_BOX_MODE2):
-        problems.append(f"DCLOCK boxes={boxes!r}")
-    if raw.get("gi_text") != DCLOCK_STIMULUS:
-        problems.append("DCLOCK persisted stimulus text differs from the verified fixture")
+    if len(boxes) != 3 or any(len(box) != 4 for box in boxes):
+        problems.append("DCLOCK boxes are incomplete")
+    else:
+        def shifted(box):
+            return (box[0] + cts[0], box[1] + cts[1], box[2] + cts[0], box[3] + cts[1])
+
+        symbol_expected = shifted(DCLOCK_BOX_SYMBOL)
+        text_expected = shifted(DCLOCK_BOX_WITH_TEXT)
+        if boxes[1] != symbol_expected or boxes[2] != (cts[0], cts[1], cts[0], cts[1]):
+            problems.append(f"DCLOCK symbol/point boxes={boxes[1:]} do not match CTS-shifted fixtures")
+        # Mode 0 includes the visible label text.  A freshly created unnamed
+        # object and the same object after reopen can have different text width,
+        # so only its fixed edges are checked.  The installed renderer rounds
+        # text-metric edges by a few thousand native units at some positions
+        # (observed up to 16520), so allow a quarter-grid tolerance there.
+        box_tolerance = 63500
+        box0 = boxes[0]
+        if (len(box0) != 4 or box0[0] >= box0[2] or box0[1] >= box0[3]
+                or any(abs(box0[i] - text_expected[i]) > box_tolerance for i in (1, 2, 3))
+                or box0[0] > symbol_expected[0] + box_tolerance):
+            problems.append(f"DCLOCK text-mode box={box0!r} is not a CTS-relative label range")
+    if not _valid_dclock_script(raw.get("gi_text")):
+        problems.append("DCLOCK persisted stimulus text is not the verified CLOCK script shape")
     slots = (_int(raw.get("gi_pin_slot0", 0)), _int(raw.get("gi_pin_slot1", 0)))
     if slots[1] != 0:
         problems.append("DCLOCK second pin slot is nonzero; topology is not the verified fixture")
@@ -295,9 +337,9 @@ def _dclock_facts(raw: dict[str, Any], receipt: str) -> DClockFacts:
         )
     return DClockFacts(
         object_id=int(raw["gi_object"]), vtable_rva=GENERATOR_VTABLE_RVA,
-        type_id=DCLOCK_TYPE_ID, label=DCLOCK_NAME, valid=int(raw["gi_valid"]),
+        type_id=DCLOCK_TYPE_ID, label=f"CLK{ordinal + 1}", valid=int(valid),
         state=int(raw["gi_state"]), cts=cts, generic_points=points, pin_slots=slots,
-        boxes=boxes, stimulus=str(raw["gi_text"]), receipt=receipt,
+        boxes=boxes, stimulus=str(raw["gi_text"]), receipt=receipt, ordinal=ordinal,
     )
 
 
@@ -374,40 +416,48 @@ def inspect_inventory(session: flow.SchematicSession) -> SchematicInventory:
         ))
 
     generator_count = int(raw36["g_noncomponent_count"]) - terminal_count - dot_count
-    if generator_count < 0 or generator_count > 1:
+    if generator_count < 0 or generator_count > 16:
         raise flow.NativeToolError(
             f"unsupported generator count {generator_count} after class-specific terminal/DOT accounting",
             phase="verification", receipt=receipt36, result=raw36,
         )
 
     dclock_from_cache = False
-    dclock_facts: DClockFacts | None = None
+    dclock_facts_list: list[DClockFacts] = []
     dclock_ids: set[int] = set()
-    if generator_count == 1:
+    if generator_count >= 1:
         if pending_component == 0:
-            raw81, receipt81 = session._request_once("model_dclock_inspection", flow._ctl.CMD_GI_INSPECT_DCLOCK_READONLY)
-            receipts.append(str(receipt81))
-            dclock_facts = _dclock_facts(raw81, str(receipt81))
-            session._dclock_model_cache = dclock_facts
+            for ordinal in range(generator_count):
+                raw81, receipt81 = session._request_once(
+                    "model_dclock_inspection", flow._ctl.CMD_GI_INSPECT_DCLOCK_READONLY,
+                    fields={"g_in_label_kind": ordinal},
+                )
+                receipts.append(str(receipt81))
+                dclock_facts_list.append(_dclock_facts(raw81, str(receipt81), ordinal=ordinal))
+            session._dclock_model_cache = tuple(dclock_facts_list)
         else:
             cached = getattr(session, "_dclock_model_cache", None)
-            if cached is None:
+            if isinstance(cached, DClockFacts):
+                cached = (cached,)
+            if not cached or len(cached) != generator_count:
                 raise flow.NativeToolError(
-                    "DCLOCK info requires one settled class-specific read before pending becomes nonzero",
+                    "DCLOCK info requires one settled class-specific read per generator before pending becomes nonzero",
                     phase="precondition", receipt=receipt36,
                 )
-            dclock_facts = DClockFacts(**{**cached.__dict__, "from_cache": True})
+            dclock_facts_list = [
+                DClockFacts(**{**item.__dict__, "from_cache": True}) for item in cached
+            ]
             dclock_from_cache = True
-        assert dclock_facts is not None
-        dclock_ids.add(dclock_facts.object_id)
-        nodes.append(NodeRecord(
-            kind=KIND_DCLOCK, object_id=dclock_facts.object_id, name=dclock_facts.label,
-            device="GENERATOR/DCLOCK(type 187)", value=dclock_facts.stimulus,
-            cts=dclock_facts.cts, box=dclock_facts.boxes[0],
-            pins=(PinRef(DCLOCK_P0, dclock_facts.generic_points[0], dclock_facts.pin_slots[0]),),
-            source_command=flow._ctl.CMD_GI_INSPECT_DCLOCK_READONLY,
-            type_id=dclock_facts.type_id, dclock=dclock_facts,
-        ))
+        for facts in dclock_facts_list:
+            dclock_ids.add(facts.object_id)
+            nodes.append(NodeRecord(
+                kind=KIND_DCLOCK, object_id=facts.object_id, name=facts.label,
+                device="GENERATOR/DCLOCK(type 187)", value=facts.stimulus,
+                cts=facts.cts, box=facts.boxes[0],
+                pins=(PinRef(DCLOCK_P0, facts.generic_points[0], facts.pin_slots[0]),),
+                source_command=flow._ctl.CMD_GI_INSPECT_DCLOCK_READONLY,
+                type_id=facts.type_id, dclock=facts,
+            ))
 
     known = component_ids | terminal_ids | dclock_ids
     residual_owners = sorted({owner for wire in wires for owner in (wire.owner1, wire.owner2)} - known)

@@ -5,11 +5,11 @@ flowchart TB
   Primary --> Terminals["读取端子专用清单"]
   Terminals --> GeneratorCount{"扣除端子与结点后的生成器数量"}
   GeneratorCount -->|0| Dots["由 WIRE 归属推导 DOT"]
-  GeneratorCount -->|1| Pending{"待决对象为空？"}
+  GeneratorCount -->|"1..16"| Pending{"待决对象为空？"}
   GeneratorCount -->|其他| Refuse["拒绝：不支持的类别或计数"]:::fail
-  Pending -->|是| ClockRead["专用读取时钟<br/>校验命名夹具、唯一 P0、刺激文本与槽"]
+  Pending -->|是| ClockRead["按序号逐个读取时钟<br/>校验类别、CTS 相对几何、P0 槽与 CLOCK 文本"]
   Pending -->|否| CacheKnown{"同进程已有稳定时钟几何？"}
-  CacheKnown -->|是| ClockCache["复用几何缓存<br/>槽位标记为过期"]
+  CacheKnown -->|是| ClockCache["复用各时钟的几何缓存<br/>槽位标记为过期"]
   CacheKnown -->|否| Refuse
   ClockRead --> Dots
   ClockCache --> Dots
